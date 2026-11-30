@@ -1,4 +1,4 @@
-ARG PYTHON_VERSION=3.13-slim@sha256:7ce4b6dfe35e55397b7cda544f8a13f191b7ae28dc5aad71fe664dbc9bc2623f
+ARG PYTHON_VERSION=3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
 # define an alias for the specfic python version used in this file.
 FROM python:${PYTHON_VERSION} AS python
