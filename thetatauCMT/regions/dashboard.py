@@ -16,7 +16,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 from dash import Input, Output, dcc, html
 from django.conf import settings
-from django.db.models import Avg, Count, OuterRef, Q, Subquery, Sum
+from django.db.models import Avg, Case, CharField, Count, F, OuterRef, Q, Subquery, Sum, Value, When
 from django.urls import reverse
 from django.utils import timezone
 from django_plotly_dash import DjangoDash
@@ -25,6 +25,7 @@ from django_userforeignkey.request import get_current_user
 from core.models import (
     ALUMNI_STATUSES,
     CHAPTER_OFFICER,
+    Semester,
     YearTermModel,
     academic_encompass_start_end_date,
     user_is_national_officer,
@@ -98,6 +99,12 @@ CMT_USE_DAYS = 90
 
 # Candidate chapters are named "<school> Candidate Chapter".
 CANDIDATE_CHAPTER_SUFFIX = re.compile(r"\s+candidate\s+chapter\s*$", re.IGNORECASE)
+
+# The score sections the Highlights tab totals, and the name each one's cards use.
+PROGRAM_SECTIONS = {"Ser": "service", "Pro": "pd", "Bro": "brotherhood"}
+
+# Ballot types that put a chapter or candidate chapter petition to a vote.
+PETITION_TYPES = ["chapter", "candidate_chapter"]
 
 
 def _theme_template(theme):
@@ -289,7 +296,7 @@ def gpa_band(gpa):
 # ---------------------------------------------------------------------------
 
 
-def _kpi_card(card_id, label, subtitle="", note=False):
+def _kpi_card(card_id, label, subtitle="", note=False, size="h3"):
     # `col-xl` (no number) splits the row evenly however many cards it holds.
     return html.Div(
         className="col-6 col-md-4 col-xl mb-3",
@@ -299,7 +306,7 @@ def _kpi_card(card_id, label, subtitle="", note=False):
                 className="card-body text-center",
                 children=[
                     html.Div(label, className="card-subtitle text-body-secondary text-uppercase small mb-2"),
-                    html.Div(id=card_id, className="card-title h3 fw-bold mb-1", children="0"),
+                    html.Div(id=card_id, className=f"card-title {size} fw-bold mb-1", children="0"),
                     html.Div(subtitle, className="text-body-secondary small") if subtitle else None,
                     html.Div(id=f"{card_id}-note", className="text-body-secondary small mt-1") if note else None,
                 ],
@@ -326,6 +333,26 @@ def _panel(title, graph_id, sm_cols=12, md_cols=12, **div_props):
                 ),
             ],
         ),
+    )
+
+
+def _card_row(cards):
+    return html.Div(
+        className="row g-2 mb-2",
+        children=[
+            _kpi_card(card_id, label, subtitle, note=True, size="h5" if card_id in NAME_CARD_IDS else "h3")
+            for card_id, label, subtitle in cards
+        ],
+    )
+
+
+def _heading(title, text=""):
+    return html.Div(
+        className="mb-2",
+        children=[
+            html.H2(title, className="h6 fw-semibold mb-1"),
+            html.P(text, className="small text-body-secondary mb-0") if text else None,
+        ],
     )
 
 
@@ -356,8 +383,27 @@ HEALTH_CARDS = [
     ("health-reports", "Transition reports", "submitted, of those due in the year"),
     ("health-ballots", "Ballot turnout", "chapter votes on the year's closed ballots"),
 ]
+# The Highlights tab's number cards, one list per row; each carries a note.
+PROGRAM_CARDS = [
+    ("highlight-service-hours", "Service hours", "reported by members"),
+    ("highlight-service-events", "Service events", ""),
+    ("highlight-pd-hours", "PD hours", "event length × attendance"),
+    ("highlight-pd-events", "PD events", "professional development"),
+    ("highlight-brotherhood-hours", "Brotherhood hours", "event length × attendance"),
+    ("highlight-brotherhood-events", "Brotherhood events", ""),
+]
+MEMBERSHIP_CARDS = [
+    ("highlight-initiations", "Initiations this calendar year", "January 1 to today"),
+    ("highlight-largest-class", "Largest PNM class", "most new PNMs in one semester"),
+    ("highlight-growth", "Most growth", "student members gained in the past year"),
+    ("highlight-average-size", "Average chapter size", "student members today, PNMs included"),
+]
+EXPANSION_CARDS = [("highlight-candidate-chapters", "Candidate chapters", "active")]
+HIGHLIGHT_CARDS = PROGRAM_CARDS + MEMBERSHIP_CARDS + EXPANSION_CARDS
+# Cards whose value is a chapter's name rather than a number.
+NAME_CARD_IDS = {"highlight-largest-class", "highlight-growth"}
 # Hidden on the member home page and a CSS's landing page; shown on the region pages.
-REGION_ONLY_IDS = ["tab-health", "careers-region-only", "trends-region-only"]
+REGION_ONLY_IDS = ["tab-highlights", "tab-health", "careers-region-only", "trends-region-only"]
 # Shown on the region pages and a CSS's landing page.
 REGION_AND_CSS_IDS = ["tab-trends", "gpa-mix-panel"]
 
@@ -444,10 +490,7 @@ app.layout = html.Div(
             ],
         ),
         # KPI cards.
-        html.Div(
-            className="row g-2 mb-2",
-            children=[_kpi_card(card_id, label, subtitle, note=True) for card_id, label, subtitle in KPI_CARDS],
-        ),
+        _card_row(KPI_CARDS),
         # Tabs.
         dcc.Tabs(
             id="dashboard-tabs",
@@ -472,6 +515,45 @@ app.layout = html.Div(
                     ),
                 ),
                 dcc.Tab(
+                    id="tab-highlights",
+                    label="Highlights",
+                    value="highlights",
+                    style={"display": "none"},
+                    className="tt-dashboard-tab",
+                    selected_className="tt-dashboard-tab--active",
+                    children=[
+                        _heading(
+                            "Service, professional development and brotherhood",
+                            "For the academic year chosen above, counting events already held. PD and brotherhood "
+                            "hours are each event's length times the members and PNMs who attended. Service hours "
+                            "are the hours members report each semester.",
+                        ),
+                        _card_row(PROGRAM_CARDS),
+                        _heading("Membership"),
+                        _card_row(MEMBERSHIP_CARDS),
+                        _heading("Expansion", "Petitions show while their ballot is open, whichever region is chosen."),
+                        html.Div(
+                            className="row g-2 mb-2",
+                            children=[_kpi_card(*card, note=True) for card in EXPANSION_CARDS]
+                            + [
+                                html.Div(
+                                    className="col-12 col-md-8 mb-3",
+                                    children=html.Div(
+                                        className="card h-100 shadow-sm bg-body-tertiary text-body border-0",
+                                        children=[
+                                            html.Div(
+                                                "Petitions out for a vote",
+                                                className="card-header bg-transparent border-0 fw-semibold",
+                                            ),
+                                            html.Div(id="highlight-petitions", className="card-body pt-0"),
+                                        ],
+                                    ),
+                                )
+                            ],
+                        ),
+                    ],
+                ),
+                dcc.Tab(
                     label="Chapter Activity",
                     value="activity",
                     className="tt-dashboard-tab",
@@ -479,7 +561,7 @@ app.layout = html.Div(
                     children=html.Div(
                         className="row",
                         children=[
-                            _panel("Events logged by chapter", "events-by-chapter"),
+                            _panel("Events held by chapter", "events-by-chapter"),
                             _panel("Events by category", "events-by-category"),
                             _panel("Submissions by chapter", "submissions-by-chapter"),
                             _panel("Submissions by category", "submissions-by-category"),
@@ -891,6 +973,19 @@ def _graduations(chapters, ay_start_year):
         user__chapter__in=chapters,
         date_start__gte=ay_start.date(),
         date_start__lt=ay_end.date(),
+    )
+
+
+def _held_events(chapters, ay_start_year):
+    """The academic year's events for `chapters`, leaving out those scheduled for a later day."""
+    from thetatauCMT.events.models import Event
+
+    ay_start, ay_end = ay_dates(ay_start_year)
+    return Event.objects.filter(
+        chapter__in=chapters,
+        date__gte=ay_start.date(),
+        date__lt=ay_end.date(),
+        date__lte=timezone.localdate(),
     )
 
 
@@ -1489,16 +1584,8 @@ def depledges_by_chapter(region_slug, ay_start_year, theme):
     ],
 )
 def events_by_chapter(region_slug, ay_start_year, theme):
-    from thetatauCMT.events.models import Event
-
-    chapters = get_scope_chapters(region_slug)
-    ay_start, ay_end = ay_dates(ay_start_year)
     rows = list(
-        Event.objects.filter(
-            chapter__in=chapters,
-            date__gte=ay_start.date(),
-            date__lt=ay_end.date(),
-        )
+        _held_events(get_scope_chapters(region_slug), ay_start_year)
         .values("chapter__name", "chapter__region__name")
         .annotate(count=Count("id"))
     )
@@ -1539,15 +1626,8 @@ def submissions_by_chapter(region_slug, ay_start_year, theme):
     ],
 )
 def events_by_category(region_slug, ay_start_year, theme):
-    from thetatauCMT.events.models import Event
-
-    ay_start, ay_end = ay_dates(ay_start_year)
     rows = list(
-        Event.objects.filter(
-            chapter__in=get_scope_chapters(region_slug),
-            date__gte=ay_start.date(),
-            date__lt=ay_end.date(),
-        )
+        _held_events(get_scope_chapters(region_slug), ay_start_year)
         .values("type__name", "type__section")
         .annotate(count=Count("id"))
     )
@@ -1724,7 +1804,8 @@ def service_hours_by_chapter(region_slug, ay_start_year, theme):
         row["count"] = round(row["count"])
     fig = _bar_by_chapter(rows, "Service hours", theme)
     if rows:
-        _add_reference_line(fig, sum(row["count"] for row in rows) / len(rows), "Average chapter {:,.0f}")
+        total = sum(row["count"] for row in rows)
+        _add_reference_line(fig, total / len(rows), f"Average chapter {{:,.0f}}, total {total:,.0f}")
     return fig
 
 
@@ -2336,6 +2417,201 @@ def chapter_counts(region_slug, theme):
         _horizontal_bar_top_n(by_recognition, "Recognition", "count", "Chapters", theme),
         _horizontal_bar_top_n(by_calendar, "Calendar", "count", "Chapters", theme),
     ]
+
+
+# ---------------------------------------------------------------------------
+# Highlights tab (region pages, National Officers)
+# ---------------------------------------------------------------------------
+
+
+def _plural(count, noun):
+    return f"{count:,} {noun}{'' if count == 1 else 's'}"
+
+
+def _names(names, limit=3):
+    """ "Alpha", "Alpha and Beta", or "Alpha, Beta, Gamma and 2 more"."""
+    if not names:
+        return "None"
+    if len(names) > limit:
+        return f"{', '.join(names[:limit])} and {len(names) - limit} more"
+    if len(names) > 1:
+        return f"{', '.join(names[:-1])} and {names[-1]}"
+    return names[0]
+
+
+def _most(values):
+    """The largest value in the dict `values` and its keys, sorted; no keys unless it is above zero."""
+    most = max(values.values(), default=0)
+    if most <= 0:
+        return most, []
+    return most, sorted(key for key, value in values.items() if value == most)
+
+
+def _total_and_most(by_chapter, unit):
+    """A card's total, and a note naming the chapter with the most."""
+    most, leaders = _most({name: round(value) for name, value in by_chapter.items()})
+    note = ""
+    if leaders:
+        note = f"Most: {_names(leaders)} ({_plural(most, unit)}{' each' if len(leaders) > 1 else ''})"
+    return _kpi_int(round(sum(by_chapter.values()))), note
+
+
+def _members_by_chapter_on(chapters, day):
+    """Student members of each of `chapters` whose status covered `day`, by chapter name."""
+    from thetatauCMT.users.models import UserStatusChange
+
+    return dict(
+        UserStatusChange.objects.filter(
+            user__chapter__in=chapters, status__in=MEMBER_STATUSES, start__lte=day, end__gte=day
+        )
+        .values_list("user__chapter__name")
+        .annotate(count=Count("user", distinct=True))
+        .order_by()
+    )
+
+
+def _program_highlights(chapters, ay):
+    """Service, PD and brotherhood hours and held events, each with the chapter that has the most."""
+    from thetatauCMT.users.models import UserSemesterServiceHours
+
+    events, hours = defaultdict(dict), defaultdict(dict)
+    for row in (
+        _held_events(chapters, ay)
+        .filter(type__section__in=list(PROGRAM_SECTIONS))
+        .values("type__section", "chapter__name")
+        .annotate(count=Count("id"), hours=Sum(F("duration") * (F("members") + F("pledges"))))
+        .order_by()
+    ):
+        events[row["type__section"]][row["chapter__name"]] = row["count"]
+        hours[row["type__section"]][row["chapter__name"]] = row["hours"] or 0
+    # Service hours are what members report each semester, which the service score counts.
+    hours["Ser"] = {
+        row["user__chapter__name"]: row["hours"] or 0
+        for row in UserSemesterServiceHours.objects.filter(user__chapter__in=chapters)
+        .filter(_ay_terms(ay))
+        .values("user__chapter__name")
+        .annotate(hours=Sum("service_hours"))
+        .order_by()
+    }
+    cards = {}
+    for section, name in PROGRAM_SECTIONS.items():
+        cards[f"highlight-{name}-hours"] = _total_and_most(hours[section], "hour")
+        cards[f"highlight-{name}-events"] = _total_and_most(events[section], "event")
+    return cards
+
+
+def _membership_highlights(chapters, ay, today):
+    """Initiations so far this calendar year, the largest PNM class, the most growth and the average chapter size."""
+    from thetatauCMT.forms.models import Initiation
+    from thetatauCMT.users.models import UserStatusChange
+
+    year_ago = _on_year(today, today.year - 1)
+    initiations = Initiation.objects.filter(chapter__in=chapters)
+    initiated = initiations.filter(date__gte=today.replace(month=1, day=1), date__lte=today).count()
+    initiated_before = initiations.filter(date__gte=year_ago.replace(month=1, day=1), date__lte=year_ago).count()
+
+    # A PNM class is one semester's new PNMs: Fall from July, Spring from January.
+    ay_start, ay_end = ay_dates(ay)
+    classes = {
+        (row["user__chapter__name"], ay if row["term"] == "fa" else ay + 1, row["term"]): row["count"]
+        for row in UserStatusChange.objects.filter(
+            status="pnm", start__gte=ay_start.date(), start__lt=ay_end.date(), user__chapter__in=chapters
+        )
+        .annotate(term=Case(When(start__month__gte=7, then=Value("fa")), default=Value("sp"), output_field=CharField()))
+        .values("user__chapter__name", "term")
+        .annotate(count=Count("user", distinct=True))
+        .order_by()
+    }
+    largest, classes_won = _most(classes)
+    class_note = ""
+    if classes_won:
+        semesters = [Semester(*semester).label for semester in sorted({(year, term) for _, year, term in classes_won})]
+        each = " each" if len(classes_won) > 1 else ""
+        class_note = f"{_plural(largest, 'new PNM')}{each} in {_names(semesters)}"
+
+    now = _members_by_chapter_on(chapters, today)
+    before = _members_by_chapter_on(chapters, year_ago)
+    gain, growers = _most({name: now.get(name, 0) - before.get(name, 0) for name in now.keys() | before.keys()})
+    growth_note = ""
+    if len(growers) > 1:
+        growth_note = f"Up {gain:,} each"
+    elif growers:
+        start, end = before.get(growers[0], 0), now[growers[0]]
+        growth_note = f"Up {gain:,}{f' ({gain / start * 100:.0f}%)' if start else ''}, from {start:,} to {end:,}"
+
+    sizes = list(
+        chapters.annotate(
+            size=Count("members", filter=Q(members__current_status__in=MEMBER_STATUSES), distinct=True)
+        ).values_list("candidate_chapter", "size")
+    )
+    # Candidate chapters are only averaged when the scope has nothing else.
+    counted = [size for candidate, size in sizes if not candidate]
+    kind = "chapter"
+    if not counted:
+        counted, kind = [size for _, size in sizes], "candidate chapter"
+    average, average_note = "None", ""
+    if counted:
+        average = f"{sum(counted) / len(counted):,.1f}"
+        average_note = f"{_plural(sum(counted), 'student member')} in {_plural(len(counted), kind)}"
+
+    return {
+        "highlight-initiations": (
+            _kpi_int(initiated),
+            _count_note(initiated, initiated_before, "vs this date last year"),
+        ),
+        "highlight-largest-class": (_names(sorted({name for name, _, _ in classes_won})), class_note),
+        "highlight-growth": (_names(growers), growth_note),
+        "highlight-average-size": (average, average_note),
+    }
+
+
+def _petitions_out():
+    """The petitions whose ballot is still open, soonest to close first, each linked to its ballot."""
+    from thetatauCMT.ballots.models import Ballot
+
+    ballots = list(Ballot.open_ballots().filter(type__in=PETITION_TYPES).order_by("due_date", "name"))
+    if not ballots:
+        return html.P("No petitions are out for a vote.", className="text-body-secondary mb-0")
+    return html.Ul(
+        className="list-unstyled mb-0",
+        children=[
+            html.Li(
+                className="mb-1",
+                children=[
+                    html.A(ballot.name, href=ballot.get_absolute_url()),
+                    html.Span(
+                        f" {Ballot.TYPES.get_value(ballot.type)}, voting closes {ballot.closes_display}",
+                        className="small text-body-secondary",
+                    ),
+                ],
+            )
+            for ballot in ballots
+        ],
+    )
+
+
+@app.callback(
+    [Output(card_id, "children") for card_id, _, _ in HIGHLIGHT_CARDS]
+    + [Output(f"{card_id}-note", "children") for card_id, _, _ in HIGHLIGHT_CARDS]
+    + [Output("highlight-petitions", "children")],
+    [Input("region-slug-store", "data"), Input("ay-store", "data")],
+)
+def highlights(region_slug, ay_start_year):
+    """The Highlights cards, then their notes, then the petitions out for a vote."""
+    if not _region_view(region_slug):
+        return [""] * (2 * len(HIGHLIGHT_CARDS)) + [None]
+    chapters = get_scope_chapters(region_slug)
+    ay = _ay_start(ay_start_year)
+    cards = {
+        **_program_highlights(chapters, ay),
+        **_membership_highlights(chapters, ay, timezone.localdate()),
+        "highlight-candidate-chapters": (_kpi_int(chapters.filter(candidate_chapter=True).count()), ""),
+    }
+    return (
+        [cards[card_id][0] for card_id, _, _ in HIGHLIGHT_CARDS]
+        + [cards[card_id][1] for card_id, _, _ in HIGHLIGHT_CARDS]
+        + [_petitions_out()]
+    )
 
 
 # ---------------------------------------------------------------------------

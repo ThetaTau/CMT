@@ -1215,6 +1215,16 @@
           "roles": ["regional director"]
         },
         {
+          "key": "dashboard-highlights",
+          "name": "Dashboard highlights",
+          "short_description": "Service, PD and brotherhood hours and events with the chapter that has the most of each, initiations this calendar year, the largest PNM class, most growth, average chapter size and petitions out for a vote.",
+          "long_description": "The Highlights tab of the national and region dashboards. Pick the region and academic year at the top. Events count once they have been held. PD and brotherhood hours are each event's length times the members and PNMs who attended; service hours are what members report each semester. Most growth compares each chapter's student members with a year ago, the average leaves out candidate chapters, and petitions are listed while their ballot is open.",
+          "url_name": "regions:dashboard",
+          "url_kwargs": {"slug": "national"},
+          "audience": "natoff",
+          "roles": ["regional director"]
+        },
+        {
           "key": "all-officers",
           "name": "All chapter officers",
           "short_description": "Who holds each chapter office, everywhere.",

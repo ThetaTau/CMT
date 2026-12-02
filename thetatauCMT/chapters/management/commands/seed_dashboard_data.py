@@ -534,7 +534,7 @@ class Command(BaseCommand):
                     alumni=random.randint(0, 20),
                     pledges=random.randint(0, 25),
                     guests=random.randint(0, 40),
-                    duration=random.randint(30, 240),
+                    duration=random.randint(1, 6),
                 )
                 stats["events"] += 1
 

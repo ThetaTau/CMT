@@ -735,6 +735,7 @@ def test_service_hours_show_one_chapters_terms_and_the_average_chapter():
     fig = service_hours_by_chapter(region.slug, 2025, "light")
     assert {name: hours for trace in fig.data for name, hours in zip(trace.x, trace.y)} == {"alpha": 30, "beta": 6}
     assert fig.layout.shapes[0].y0 == pytest.approx(18)
+    assert fig.layout.annotations[0].text == "Average chapter 18, total 36"
 
 
 @pytest.mark.django_db
@@ -941,14 +942,17 @@ def test_region_panels_need_a_national_officer_on_a_region_page(natoff_viewer, v
     _member(chapter, current_status="active", last_login=timezone.now())
 
     assert d.chapter_health(region.slug, None)[-1] is not None
+    assert d.highlights(region.slug, None)[-1] is not None
     assert len(d.cmt_use_by_chapter(region.slug, "light").data) == 2
     # The home page and a CSS's landing page fix the scope, even for a National Officer.
     assert d.chapter_health(f"chapter_{chapter.slug}", None)[-1] is None
     assert d.chapter_health(d.SUPPORT_SCOPE, None)[-1] is None
+    assert d.highlights(f"chapter_{chapter.slug}", None) == [""] * (2 * len(d.HIGHLIGHT_CARDS)) + [None]
 
     # The browser names the scope, so a member asking for a region gets nothing.
     view_as(_member(chapter, current_status="active"))
     assert d.chapter_health(region.slug, None)[-1] is None
+    assert d.highlights(region.slug, None)[-1] is None
     assert len(d.cmt_use_by_chapter(region.slug, "light").data) == 0
     assert len(d.membership_trends(region.slug, "light").data) == 0
 
@@ -1222,3 +1226,196 @@ def test_placement_and_degrees_describe_the_years_graduates(natoff_viewer):
     assert fig.layout.shapes[0].y0 == pytest.approx(50)
     fig = d.graduates_by_degree(region.slug, 2025, "light")
     assert dict(zip(fig.data[0].y, fig.data[0].x)) == {"Bachelor of Science": 1, "Master of Science": 1}
+
+
+# ---------------------------------------------------------------------------
+# Highlights tab
+# ---------------------------------------------------------------------------
+
+
+def _highlights(region_slug, ay=None):
+    """The Highlights tab: its values and notes by card id, then the petitions list."""
+    from thetatauCMT.regions import dashboard as d
+
+    result = d.highlights(region_slug, ay)
+    ids = [card_id for card_id, _, _ in d.HIGHLIGHT_CARDS]
+    return dict(zip(ids, result)), dict(zip(ids, result[len(ids) :])), result[-1]
+
+
+def test_names_list_up_to_three_chapters():
+    from thetatauCMT.regions.dashboard import _names
+
+    assert _names([]) == "None"
+    assert _names(["alpha"]) == "alpha"
+    assert _names(["alpha", "beta", "chi"]) == "alpha, beta and chi"
+    assert _names(["alpha", "beta", "chi", "delta", "eta"]) == "alpha, beta, chi and 2 more"
+
+
+@pytest.mark.django_db
+def test_highlights_total_hours_and_events_with_the_chapter_that_has_the_most(natoff_viewer):
+    from thetatauCMT.events.tests.factories import EventFactory
+    from thetatauCMT.scores.models import ScoreType
+    from thetatauCMT.users.models import UserSemesterServiceHours
+
+    region = _region("Highlights Region")
+    alpha = _chapter(region, "alpha")
+    beta = _chapter(region, "beta")
+    for chapter, slug, day, duration, members, pnms in [
+        (alpha, "service-project", datetime.date(2025, 10, 1), 2, 10, 2),
+        (alpha, "prodev-chapter", datetime.date(2025, 10, 1), 3, 5, 1),
+        (alpha, "brotherhood", datetime.date(2025, 10, 1), 1, 4, 0),
+        (alpha, "brotherhood", datetime.date(2026, 3, 1), 1, 4, 0),
+        (beta, "brotherhood", datetime.date(2026, 3, 1), 2, 20, 0),
+        (beta, "prodev-open", datetime.date(2026, 3, 1), 2, 3, 0),
+        # Operate events are not part of the tab, and the next academic year is not this one.
+        (beta, "meetings", datetime.date(2026, 3, 1), 5, 30, 0),
+        (beta, "brotherhood", datetime.date(2026, 9, 1), 5, 30, 0),
+    ]:
+        EventFactory(
+            chapter=chapter,
+            type=ScoreType.objects.get(slug=slug),
+            date=day,
+            duration=duration,
+            members=members,
+            pledges=pnms,
+        )
+    for chapter, year, term, hours in [(alpha, 2025, "fa", 10), (beta, 2026, "sp", 25.4), (alpha, 2026, "fa", 100)]:
+        UserSemesterServiceHours.objects.create(user=_member(chapter), year=year, term=term, service_hours=hours)
+
+    values, notes, _ = _highlights(region.slug, 2025)
+    shown = {card_id: (values[card_id], notes[card_id]) for card_id in values if card_id.endswith(("hours", "events"))}
+    assert shown == {
+        # What members report, not the length of the service events.
+        "highlight-service-hours": ("35", "Most: beta (25 hours)"),
+        "highlight-service-events": ("1", "Most: alpha (1 event)"),
+        # Each event's length times the members and PNMs there: 3 x 6 and 2 x 3.
+        "highlight-pd-hours": ("24", "Most: alpha (18 hours)"),
+        "highlight-pd-events": ("2", "Most: alpha and beta (1 event each)"),
+        "highlight-brotherhood-hours": ("48", "Most: beta (40 hours)"),
+        "highlight-brotherhood-events": ("3", "Most: alpha (2 events)"),
+    }
+
+
+@pytest.mark.django_db
+def test_event_counts_leave_out_events_scheduled_for_later(natoff_viewer):
+    from thetatauCMT.events.tests.factories import EventFactory
+    from thetatauCMT.regions import dashboard as d
+    from thetatauCMT.scores.models import ScoreType
+
+    region = _region("Scheduled Region")
+    chapter = _chapter(region)
+    brotherhood = ScoreType.objects.get(slug="brotherhood")
+    today = timezone.localdate()
+    EventFactory(chapter=chapter, type=brotherhood, date=today, duration=2, members=3, pledges=0)
+    EventFactory(chapter=chapter, type=brotherhood, date=today + datetime.timedelta(days=1), duration=2)
+
+    values, _, _ = _highlights(region.slug)
+    assert values["highlight-brotherhood-events"] == "1"
+    assert values["highlight-brotherhood-hours"] == "6"
+    assert list(d.events_by_chapter(region.slug, None, "light").data[0].y) == [1]
+    by_category = d.events_by_category(region.slug, None, "light")
+    assert dict(zip(by_category.data[0].y, by_category.data[0].x)) == {"Brotherhood activities": 1}
+
+
+@pytest.mark.django_db
+def test_highlights_count_this_calendar_years_initiations(natoff_viewer):
+    from thetatauCMT.forms.tests.factories import InitiationFactory
+
+    region = _region("Calendar Year Region")
+    chapter = _chapter(region)
+    today = timezone.localdate()
+    for day in (today.replace(month=1, day=1), today, datetime.date(today.year - 1, 1, 1)):
+        InitiationFactory(user=_member(chapter), chapter=chapter, date=day)
+
+    values, notes, _ = _highlights(region.slug)
+    assert values["highlight-initiations"] == "2"
+    assert notes["highlight-initiations"] == "▲ 1 (100%) vs this date last year"
+
+
+@pytest.mark.django_db
+def test_highlights_name_the_largest_pnm_class_of_one_semester(natoff_viewer):
+    from thetatauCMT.users.models import UserStatusChange
+
+    region = _region("PNM Class Region")
+    alpha = _chapter(region, "alpha")
+    beta = _chapter(region, "beta")
+    for chapter, months in [
+        # Alpha has more new PNMs over the year, beta the most in one semester.
+        (alpha, [(2025, 9), (2025, 10), (2026, 2), (2026, 3)]),
+        (beta, [(2026, 1), (2026, 2), (2026, 3)]),
+        # The next academic year.
+        (beta, [(2026, 9)] * 4),
+    ]:
+        for year, month in months:
+            start = datetime.date(year, month, 1)
+            UserStatusChange.objects.create(
+                user=_member(chapter), status="pnm", start=start, end=start + datetime.timedelta(days=60)
+            )
+
+    values, notes, _ = _highlights(region.slug, 2025)
+    assert values["highlight-largest-class"] == "beta"
+    assert notes["highlight-largest-class"] == "3 new PNMs in Spring 2026"
+
+
+@pytest.mark.django_db
+def test_highlights_name_the_most_growth_and_average_the_chapters(natoff_viewer):
+    from thetatauCMT.users.models import UserStatusChange
+
+    region = _region("Growth Region")
+    alpha = _chapter(region, "alpha")
+    beta = _chapter(region, "beta")
+    candidate = _chapter(region, "delta", candidate_chapter=True)
+    today = timezone.localdate()
+    long_ago, lately, left = (today - datetime.timedelta(days=days) for days in (800, 30, 100))
+    for chapter, start, end in [
+        (alpha, long_ago, None),
+        (alpha, lately, None),
+        (alpha, lately, None),
+        (beta, long_ago, None),
+        (beta, long_ago, None),
+        (beta, long_ago, left),
+        (candidate, lately, None),
+    ]:
+        UserStatusChange.objects.create(
+            user=_member(chapter), status="active", start=start, end=end or datetime.date(2100, 1, 1)
+        )
+
+    values, notes, _ = _highlights(region.slug)
+    assert (values["highlight-growth"], notes["highlight-growth"]) == ("alpha", "Up 2 (200%), from 1 to 3")
+    # Candidate chapters are left out of the chapters' average.
+    assert values["highlight-average-size"] == "2.5"
+    assert notes["highlight-average-size"] == "5 student members in 2 chapters"
+    assert values["highlight-candidate-chapters"] == "1"
+
+
+@pytest.mark.django_db
+def test_highlights_list_the_petitions_out_for_a_vote(natoff_viewer):
+    from thetatauCMT.ballots.models import Ballot
+
+    region = _region("Petition Region")
+    assert _highlights(region.slug)[2].children == "No petitions are out for a vote."
+    today = timezone.localdate()
+    for name, kind, days in [
+        ("Gamma Tau Chapter Petition", "chapter", 10),
+        ("Utah Candidate Chapter Petition", "candidate_chapter", 3),
+        # Voting has closed, or the ballot is not a petition.
+        ("Closed Chapter Petition", "chapter", -1),
+        ("Bylaws Amendment", "other", 5),
+    ]:
+        Ballot.objects.create(
+            name=name,
+            type=kind,
+            description="Vote",
+            due_date=today + datetime.timedelta(days=days),
+            voters=["grand regent"],
+        )
+
+    petitions = _highlights(region.slug)[2].children
+    assert [item.children[0].children for item in petitions] == [
+        "Utah Candidate Chapter Petition",
+        "Gamma Tau Chapter Petition",
+    ]
+    assert (
+        petitions[0].children[0].href == Ballot.objects.get(name="Utah Candidate Chapter Petition").get_absolute_url()
+    )
+    assert petitions[0].children[1].children.startswith(" Candidate Chapter Petition, voting closes ")
