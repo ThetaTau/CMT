@@ -514,7 +514,7 @@ Each `manage.py` task runs as
 | 08:00 | 1:00 am | `./thetatauCMT/backup.sh <passphrase>` | daily | Not a `manage.py` command; runs from the home directory. Encrypted backup, restore test and Google Cloud copy ([§9](#9-backups--tested-restore)). The argument is the backup encryption passphrase; never commit it. |
 | 11:00 | 4:00 am | `sync_trainings` | daily | Vector LMS and Open edX progress sync. |
 | 12:00 | 5:00 am | `sync_guardian` | syncs **Tue** | Push the active member roster to the Guardian Conduct System (needs `GUARDIAN_EMAIL`/`GUARDIAN_PASSWORD`, [§3.10](#310-other-integrations--people)). |
-| 12:30 | 5:30 am | `chapter_pledges_check` | sends **Mon** | Warn chapter e-board of pledges not initiated after 6 months. |
+| 12:30 | 5:30 am | `chapter_pledges_check` | sends **Mon** | Warn chapter e-board of PNMs not initiated after 6 months (chapters only, not candidate chapters) and of no new PNMs in 8 months. |
 | 12:37 | 5:37 am | `region_officer_reminder_digest` | sends **Mon** | Weekly RD officer digest (`--weekday 0`). |
 | 12:40 | 5:40 am | `set_current_status_roles -override` | daily | Recompute members' current status/roles, and the officer and national officer groups, as role and status dates start and end. `-override` is required (see above). ⚠ Runs after `sync_quickbooks`, `weekly_contact_sync`, `sync_guardian` and `chapter_pledges_check`, which read these fields, so they use the previous day's values ([§7.2](#72-timing-rules)). |
 | 12:44 | 5:44 am | `member_update_process` | daily | Continue parked Member Update Process tasks 7 days after submission. |

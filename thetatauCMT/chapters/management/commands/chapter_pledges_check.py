@@ -41,7 +41,8 @@ class Command(BaseCommand):
             if not chapter.active:
                 continue
             self.stdout.write(str(chapter))
-            pledges = chapter.pledges_with_no_init_last_x_months()
+            # Candidate chapters do not get the 6-month PNM initiation warning.
+            pledges = None if chapter.candidate_chapter else chapter.pledges_with_no_init_last_x_months()
             message = ""
             subject = "CMT "
             if pledges:
