@@ -75,6 +75,17 @@ Running it again rebuilds it.
     python manage.py seed_case_competition_demo
     python manage.py seed_case_competition_demo --stage judging --judge you@example.com
 
+### Make Event Photo Thumbnails
+Makes the small copy (480 pixels on the long edge) that the event photo grids
+show, for every event photo that has none. New photos get one when they are
+uploaded, so this is for photos uploaded before thumbnails existed: run it once
+after deploying the Event Photos release ([deploy.md §8.5](deploy.md#85-upgrading-into-the-event-photos-release)).
+It only does the missing ones, so it is safe to stop and run again. Photos it
+cannot read are listed and keep showing at full size.
+
+    python manage.py make_event_photo_thumbnails
+    # --limit 500 to stop after that many, --all to remake every thumbnail
+
 ### Load Feature Registry
 To load or refresh the feature catalog, guided tours and role guides from the
 in-repo fixture. Idempotent — rows are upserted by natural key, and anything

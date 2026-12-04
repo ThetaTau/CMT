@@ -1,5 +1,7 @@
 import datetime
 import hashlib
+import io
+import logging
 import os
 import uuid
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -7,13 +9,15 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from django.conf import settings
 from django.contrib.postgres.fields import ArrayField
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.core.files.base import ContentFile
+from django.db import models, transaction
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.text import slugify
 from django_ckeditor_5.fields import CKEditor5Field
 from django_userforeignkey.models.fields import UserForeignKey
 from email_signals.models import EmailSignalMixin
+from PIL import Image, ImageOps
 
 from core.choices import is_valid_time_zone
 from core.models import (
@@ -27,6 +31,8 @@ from core.models import (
 )
 from thetatauCMT.chapters.models import Chapter
 from thetatauCMT.scores.models import ScoreType
+
+logger = logging.getLogger(__name__)
 
 
 def get_event_upload_event(instance, filename):
@@ -115,6 +121,24 @@ def can_delete_event(user, event):
         current = user.current_chapter
         if current is not None and current.pk == event.chapter_id:
             return True
+    return False
+
+
+def can_edit_event(user, event):
+    """Whether ``user`` may edit ``event`` and add, change or delete its photos.
+
+    Officers of the event's chapter, National Officers (and Admins), and the member
+    who created the event.
+    """
+    if not getattr(user, "is_authenticated", False):
+        return False
+    if user_is_national_officer(user):
+        return True
+    if event.created_by_id and event.created_by_id == user.pk:
+        return True
+    if event.chapter_id and user.is_chapter_officer_group:
+        current = user.current_chapter
+        return current is not None and current.pk == event.chapter_id
     return False
 
 
@@ -351,6 +375,18 @@ class Event(TimeStampedModel, EmailSignalMixin):
         """Non-enumerable (date + slug) URL for the soft-delete confirmation."""
         return reverse(
             "events:delete",
+            kwargs={
+                "year": self.date.year,
+                "month": self.date.month,
+                "day": self.date.day,
+                "event_slug": self.slug,
+            },
+        )
+
+    def get_photos_url(self):
+        """Non-enumerable (date + slug) URL for adding, editing and deleting the event's photos."""
+        return reverse(
+            "events:photos",
             kwargs={
                 "year": self.date.year,
                 "month": self.date.month,
@@ -610,23 +646,150 @@ class Event(TimeStampedModel, EmailSignalMixin):
         return grouped_events.values()
 
 
-def get_event_picture_upload_path(instance, filename):  # instance refers to object road to data base
+def get_event_picture_upload_path(instance, filename):
+    """``event-pictures/<chapter>/<random folder>/<filename>``.
+
+    Cloud storage overwrites a file with the same name, and phones reuse names such as
+    ``image.jpg``, so each photo gets a folder of its own.
+    """
     chapter_slug = instance.event.chapter.slug if instance.event.chapter_id else "national"
-    return os.path.join(
-        "event-pictures",
-        f"{chapter_slug}",  # name of chapter
-        f"{filename}",  # name of file submitted
-    )
+    return os.path.join("event-pictures", chapter_slug, uuid.uuid4().hex, filename)
+
+
+def get_event_picture_thumbnail_path(instance, filename):
+    return os.path.join("event-pictures", "thumbnails", f"{uuid.uuid4().hex}.jpg")
+
+
+# Long edge, in pixels, of the copy shown in photo grids (about 30-60 KB as a JPEG).
+PICTURE_THUMBNAIL_SIZE = 480
+
+
+def make_thumbnail(source, size=PICTURE_THUMBNAIL_SIZE):
+    """A small JPEG of an image file, turned the way the camera was held."""
+    with Image.open(source) as original:
+        # thumbnail() lets the JPEG decoder scale down while reading, which keeps big
+        # phone photos fast; the EXIF orientation survives it.
+        original.thumbnail((size, size))
+        image = ImageOps.exif_transpose(original)
+    if image.mode in ("RGBA", "LA") or (image.mode == "P" and "transparency" in image.info):
+        image = image.convert("RGBA")
+        flat = Image.new("RGB", image.size, "white")
+        flat.paste(image, mask=image.getchannel("A"))
+        image = flat
+    elif image.mode != "RGB":
+        image = image.convert("RGB")
+    output = io.BytesIO()
+    image.save(output, format="JPEG", quality=80, optimize=True, progressive=True)
+    return ContentFile(output.getvalue())
+
+
+def _thumbnail_or_none(source, picture):
+    try:
+        return make_thumbnail(source)
+    except (OSError, ValueError, Image.DecompressionBombError):
+        logger.warning(
+            "Could not make a thumbnail of event photo %s (%s)", picture.pk, picture.image.name, exc_info=True
+        )
+        return None
+    finally:
+        source.seek(0)
 
 
 class Picture(TimeStampedModel):
     description = models.TextField()
     image = models.ImageField(upload_to=get_event_picture_upload_path)
+    thumbnail = models.ImageField(upload_to=get_event_picture_thumbnail_path, blank=True, editable=False)
     event = models.ForeignKey(
         Event,
         on_delete=models.CASCADE,
         related_name="pictures",
     )
+    uploaded_by = UserForeignKey(
+        auto_user_add=True,
+        verbose_name="Uploaded by",
+        related_name="event_pictures_uploaded",
+    )
+    best_photo = models.BooleanField(
+        "Best Photo candidate",
+        default=False,
+        help_text="Marked by a National Officer for consideration for the chapter Best Photo award.",
+    )
+    inappropriate = models.BooleanField(
+        default=False,
+        help_text="Marked inappropriate by a National Officer: hidden from members. The event's officers "
+        "and creator still see it, with the reason, so they can delete it.",
+    )
+    inappropriate_reason = models.CharField(
+        "Reason",
+        max_length=500,
+        blank=True,
+        default="",
+        help_text="Why the photo was marked inappropriate. Shown to the event's officers and creator.",
+    )
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="event_pictures_reviewed",
+        blank=True,
+        null=True,
+        verbose_name="Reviewed by",
+    )
+    reviewed_at = models.DateTimeField("Reviewed at", blank=True, null=True)
+
+    def __str__(self):
+        return f"Photo {self.pk} of {self.event}"
+
+    @property
+    def thumbnail_url(self):
+        """The small copy for photo grids, or the photo itself until one is made."""
+        if self.thumbnail:
+            return self.thumbnail.url
+        return self.image.url if self.image else ""
+
+    def save(self, *args, **kwargs):
+        if self.image and not self.image._committed:
+            # A new upload: build the thumbnail from the local upload rather than
+            # downloading the photo back from cloud storage afterwards.
+            thumbnail = _thumbnail_or_none(self.image.file, self)
+            if thumbnail is not None:
+                self.thumbnail.save("thumbnail.jpg", thumbnail, save=False)
+        super().save(*args, **kwargs)
+
+    def refresh_thumbnail(self):
+        """(Re)make the thumbnail from the stored photo; ``False`` when it cannot be read."""
+        old_name = self.thumbnail.name
+        try:
+            source = self.image.open("rb")
+        except OSError:
+            logger.warning("Event photo %s is missing its file (%s)", self.pk, self.image.name, exc_info=True)
+            return False
+        with source:
+            thumbnail = _thumbnail_or_none(source, self)
+        if thumbnail is None:
+            return False
+        self.thumbnail.save("thumbnail.jpg", thumbnail, save=False)
+        type(self).objects.filter(pk=self.pk).update(thumbnail=self.thumbnail.name)
+        if old_name:
+            self.thumbnail.storage.delete(old_name)
+        return True
+
+    def delete(self, *args, **kwargs):
+        image_name, thumbnail_name, storage = self.image.name, self.thumbnail.name, self.image.storage
+        result = super().delete(*args, **kwargs)
+
+        def remove_files():
+            # Photos uploaded before each got its own folder can share a file name.
+            names = [thumbnail_name]
+            if not type(self).objects.filter(image=image_name).exists():
+                names.append(image_name)
+            for name in filter(None, names):
+                try:
+                    storage.delete(name)
+                except Exception:  # remote storage; a leftover file is harmless
+                    logger.warning("Could not delete event photo file %s", name, exc_info=True)
+
+        transaction.on_commit(remove_files)
+        return result
 
 
 # How far back the iCal feed reaches; keeps the .ics payload small (WI iCal).

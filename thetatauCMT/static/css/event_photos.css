@@ -1,0 +1,174 @@
+/* Event photos: the event page's photos, the photo manager and the National Officers' review grid. */
+
+.photo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+  gap: 0.75rem;
+}
+
+.photo-grid-wide {
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+}
+
+/* As many photos per row as still leaves room for both review buttons. */
+.photo-grid-review {
+  grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr));
+}
+
+/* project.css pads every .form-control, which would make the small inputs taller than the selects. */
+.photo-filter .form-control-sm {
+  padding: 0.25rem 0.5rem;
+}
+
+/* A square crop of the thumbnail; the whole photo opens on click. */
+.photo-thumb {
+  display: block;
+  position: relative;
+  aspect-ratio: 1 / 1;
+  overflow: hidden;
+  border-radius: var(--bs-border-radius);
+  background: var(--bs-tertiary-bg);
+}
+
+.photo-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.photo-tile {
+  margin: 0;
+  min-width: 0;
+}
+
+.photo-tile figcaption {
+  margin-top: 0.25rem;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.photo-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+  padding: 0.4rem;
+  border: 1px solid var(--bs-border-color);
+  border-radius: var(--bs-border-radius-lg);
+  background: var(--bs-body-bg);
+}
+
+.photo-card.is-best {
+  border-color: var(--bs-warning);
+  box-shadow: 0 0 0 2px var(--bs-warning);
+}
+
+.photo-card.is-hidden {
+  border-color: var(--bs-danger);
+}
+
+/* Inappropriate photos stay recognizable but muted. */
+.photo-card.is-hidden .photo-thumb img,
+.photo-tile.is-hidden .photo-thumb img {
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+
+.photo-card.is-deleting {
+  opacity: 0.5;
+}
+
+.photo-card-title {
+  overflow: hidden;
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.photo-card-meta {
+  overflow: hidden;
+  color: var(--bs-secondary-color);
+  font-size: 0.78rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.photo-card-actions {
+  display: flex;
+  gap: 0.35rem;
+  margin-top: auto;
+}
+
+.photo-card-actions .btn {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0.15rem 0.35rem;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+/* Badges over the top corner of a thumbnail. */
+.photo-flags {
+  position: absolute;
+  top: 0.35rem;
+  left: 0.35rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  pointer-events: none;
+}
+
+/* .badge sets display, which would beat the hidden attribute. */
+.photo-thumb .badge[hidden] {
+  display: none;
+}
+
+.photo-reviewed {
+  position: absolute;
+  right: 0.35rem;
+  bottom: 0.35rem;
+  pointer-events: none;
+}
+
+/* The full-size viewer on the review page. */
+.photo-viewer-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 50vh;
+  background: #111;
+}
+
+.photo-viewer-stage img {
+  max-width: 100%;
+  /* Leaves room for the header and the buttons below, so the whole viewer fits the window. */
+  max-height: calc(100vh - 19rem);
+  object-fit: contain;
+}
+
+.photo-viewer-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  opacity: 0.85;
+}
+
+.photo-viewer-nav.prev {
+  left: 0.5rem;
+}
+
+.photo-viewer-nav.next {
+  right: 0.5rem;
+}
+
+/* The National Officers' "All events" table. */
+.event-table-thumb {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 0.25rem;
+}

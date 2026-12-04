@@ -1,0 +1,232 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Event Photos{% endblock %}
+
+{% block css %}
+{{ block.super }}
+<link href="{% static 'css/event_photos.css' %}" rel="stylesheet">
+{% endblock css %}
+
+{% block content %}
+<div class="page-header d-flex flex-wrap align-items-center gap-2 mb-2">
+  <h1 class="page-title mb-0">Event Photos</h1>
+</div>
+<p class="text-body-secondary">
+  Every chapter's event photos, newest first. Mark the ones to consider for the chapter Best Photo award, and mark
+  any inappropriate photo to hide it from members (the event's officers still see it, with your reason, so they can
+  delete it). Click a photo to see it full size. There, the arrow keys move between photos, <kbd>B</kbd> marks a Best
+  Photo candidate and <kbd>I</kbd> starts marking a photo inappropriate (type a reason if you like, then press Enter).
+</p>
+
+<ul class="nav nav-pills mb-3">
+  {% for item in tabs %}
+    <li class="nav-item">
+      <a class="nav-link{% if item.active %} active{% endif %}" href="{{ item.url }}"{% if item.active %} aria-current="page"{% endif %}>
+        {{ item.label }}
+        <span class="badge {% if item.active %}text-bg-light{% else %}text-bg-secondary{% endif %} ms-1" data-tab-count="{{ item.key }}">{{ item.count }}</span>
+      </a>
+    </li>
+  {% endfor %}
+</ul>
+
+<form method="get" class="card card-body bg-body-tertiary p-2 mb-3 photo-filter" id="photo-filter-form">
+  <input type="hidden" name="show" value="{{ tab }}">
+  {{ filterset.form.event }}
+  <div class="row g-2 align-items-end">
+    <div class="col-12 col-md-2">
+      <label class="form-label small mb-1" for="{{ filterset.form.q.id_for_label }}">{{ filterset.form.q.label }}</label>
+      {{ filterset.form.q }}
+    </div>
+    <div class="col-6 col-md-2">
+      <label class="form-label small mb-1" for="{{ filterset.form.region.id_for_label }}">{{ filterset.form.region.label }}</label>
+      {{ filterset.form.region }}
+    </div>
+    <div class="col-6 col-md-2">
+      <label class="form-label small mb-1" for="{{ filterset.form.chapter.id_for_label }}">{{ filterset.form.chapter.label }}</label>
+      {{ filterset.form.chapter }}
+    </div>
+    <div class="col-6 col-md-auto">
+      <label class="form-label small mb-1" for="{{ filterset.form.date_from.id_for_label }}">{{ filterset.form.date_from.label }}</label>
+      {{ filterset.form.date_from }}
+    </div>
+    <div class="col-6 col-md-auto">
+      <label class="form-label small mb-1" for="{{ filterset.form.date_to.id_for_label }}">{{ filterset.form.date_to.label }}</label>
+      {{ filterset.form.date_to }}
+    </div>
+    <div class="col-6 col-md-auto">
+      <label class="form-label small mb-1" for="photo-per-page">Per page</label>
+      <select name="per_page" id="photo-per-page" class="form-select form-select-sm">
+        {% for choice in per_page_choices %}
+          <option value="{{ choice }}"{% if choice == per_page %} selected{% endif %}>{{ choice }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-6 col-md-auto d-flex gap-2">
+      <button type="submit" class="btn btn-sm btn-primary"><i class="fas fa-filter" aria-hidden="true"></i> Filter</button>
+      <a class="btn btn-sm btn-outline-secondary" href="?show={{ tab }}">Clear</a>
+    </div>
+  </div>
+  {% if filterset.form.errors %}
+    <div class="text-danger small mt-2">
+      {% for field in filterset.form %}{% for error in field.errors %}{{ field.label }}: {{ error }} {% endfor %}{% endfor %}
+    </div>
+  {% endif %}
+</form>
+
+{% if filtered_event %}
+  <div class="alert alert-secondary py-2 d-flex flex-wrap align-items-center gap-2">
+    <span>Only the photos of <a href="{{ filtered_event.get_absolute_url }}">{{ filtered_event.name }}</a> ({{ filtered_event.date|date:"M j, Y" }}).</span>
+    <a class="ms-auto" href="{{ without_event_url }}">Show every event</a>
+  </div>
+{% endif %}
+
+{% if photos %}
+  <p class="small text-body-secondary mb-2">
+    Showing {{ page.start_index }} to {{ page.end_index }} of {{ page.paginator.count }}.
+  </p>
+  {# One shared form, so the buttons below still work without JavaScript. #}
+  <form method="post" id="photo-review-form">
+    {% csrf_token %}
+    <input type="hidden" name="next" value="{{ request.get_full_path }}">
+  </form>
+  <div class="photo-grid photo-grid-review" id="photo-review-grid">
+    {% for photo in photos %}
+      <div class="photo-card{% if photo.best_photo %} is-best{% endif %}{% if photo.inappropriate %} is-hidden{% endif %}">
+        <a class="photo-thumb" href="{{ photo.image.url }}" target="_blank" rel="noopener" data-photo-open title="Open this photo">
+          <img src="{{ photo.thumbnail_url }}" alt="{{ photo.description }}" loading="lazy" decoding="async">
+          <span class="photo-flags">
+            <span class="badge text-bg-warning" data-flag="best"{% if not photo.best_photo %} hidden{% endif %}>
+              <i class="fas fa-star" aria-hidden="true"></i> Best Photo
+            </span>
+            <span class="badge text-bg-danger" data-flag="hidden"{% if not photo.inappropriate %} hidden{% endif %}>Inappropriate</span>
+          </span>
+          <span class="photo-reviewed badge text-bg-light" data-flag="reviewed" title="Reviewed"{% if not photo.reviewed_at %} hidden{% endif %}>
+            <i class="fas fa-check" aria-hidden="true"></i><span class="visually-hidden">Reviewed</span>
+          </span>
+        </a>
+        <div class="photo-card-title" title="{{ photo.event.name }}">
+          <a href="{{ photo.event.get_absolute_url }}" target="_blank" rel="noopener">{{ photo.event.name }}</a>
+        </div>
+        <div class="photo-card-meta">
+          {{ photo.event.chapter.name|default:"National" }}, {{ photo.event.date|date:"M j, Y" }}
+        </div>
+        <div class="photo-card-meta" title="{{ photo.description }}">{{ photo.description }}</div>
+        <div class="photo-card-actions">
+          <button type="submit" form="photo-review-form" formaction="{% url 'events:photo_review_action' photo.pk %}"
+                  name="action" value="{% if photo.best_photo %}not_best{% else %}best{% endif %}" data-review="best"
+                  class="btn {% if photo.best_photo %}btn-warning{% else %}btn-outline-warning{% endif %}"
+                  aria-pressed="{{ photo.best_photo|yesno:'true,false' }}" title="Best Photo candidate">
+            <i class="fas fa-star" aria-hidden="true"></i> Best
+          </button>
+          <button type="submit" form="photo-review-form" formaction="{% url 'events:photo_review_action' photo.pk %}"
+                  name="action" value="{% if photo.inappropriate %}unhide{% else %}hide{% endif %}" data-review="hidden"
+                  class="btn {% if photo.inappropriate %}btn-danger{% else %}btn-outline-danger{% endif %}"
+                  aria-pressed="{{ photo.inappropriate|yesno:'true,false' }}" title="Inappropriate: hidden from members">
+            Inappropriate
+          </button>
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+
+  <div class="d-flex flex-wrap align-items-center gap-3 mt-3">
+    {% if unreviewed_ids %}
+      <form method="post" action="{% url 'events:photo_review_mark' %}">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{{ request.get_full_path }}">
+        {% for photo_id in unreviewed_ids %}
+          <input type="hidden" name="photo" value="{{ photo_id }}">
+        {% endfor %}
+        <button type="submit" class="btn btn-success">
+          <i class="fas fa-check-double" aria-hidden="true"></i>
+          Mark the {{ unreviewed_ids|length }} unreviewed photo{{ unreviewed_ids|length|pluralize }} on this page as reviewed
+        </button>
+      </form>
+    {% endif %}
+    {% if page.has_other_pages %}
+      <nav aria-label="Photo pages" class="ms-auto">
+        <ul class="pagination mb-0">
+          {% if page.has_previous %}
+            <li class="page-item"><a class="page-link" href="?{{ page_query }}&amp;page={{ page.previous_page_number }}">Previous</a></li>
+          {% endif %}
+          {% for number in page_range %}
+            {% if number == page.paginator.ELLIPSIS %}
+              <li class="page-item disabled"><span class="page-link">{{ number }}</span></li>
+            {% elif number == page.number %}
+              <li class="page-item active" aria-current="page"><span class="page-link">{{ number }}</span></li>
+            {% else %}
+              <li class="page-item"><a class="page-link" href="?{{ page_query }}&amp;page={{ number }}">{{ number }}</a></li>
+            {% endif %}
+          {% endfor %}
+          {% if page.has_next %}
+            <li class="page-item"><a class="page-link" href="?{{ page_query }}&amp;page={{ page.next_page_number }}">Next</a></li>
+          {% endif %}
+        </ul>
+      </nav>
+    {% endif %}
+  </div>
+{% else %}
+  <p class="text-body-secondary">
+    {% if tab == "review" %}No photos are waiting for review.{% else %}No photos match.{% endif %}
+  </p>
+{% endif %}
+{% endblock content %}
+
+{% block modal %}
+{% if photos %}
+  <div class="modal fade" id="photo-viewer" tabindex="-1" aria-labelledby="photo-viewer-title" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-centered modal-fullscreen-lg-down">
+      <div class="modal-content">
+        <div class="modal-header">
+          <div class="me-auto text-truncate">
+            <h2 class="modal-title h5 mb-0 text-truncate" id="photo-viewer-title">
+              <a href="#" target="_blank" rel="noopener" data-viewer="event"></a>
+            </h2>
+            <div class="small text-body-secondary text-truncate" data-viewer="meta"></div>
+          </div>
+          <span class="small text-body-secondary mx-2 text-nowrap" data-viewer="position"></span>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="photo-viewer-stage">
+          <img alt="" data-viewer="image">
+          <button type="button" class="btn btn-light photo-viewer-nav prev" data-viewer-step="-1" aria-label="Previous photo">
+            <i class="fas fa-chevron-left" aria-hidden="true"></i>
+          </button>
+          <button type="button" class="btn btn-light photo-viewer-nav next" data-viewer-step="1" aria-label="Next photo">
+            <i class="fas fa-chevron-right" aria-hidden="true"></i>
+          </button>
+        </div>
+        <div class="modal-body">
+          <p class="mb-1" data-viewer="description"></p>
+          <p class="small text-body-secondary mb-3" data-viewer="reviewed"></p>
+          <div class="d-flex flex-wrap align-items-end gap-2">
+            <button type="button" class="btn btn-outline-warning" data-viewer-action="best" aria-pressed="false">
+              <i class="fas fa-star" aria-hidden="true"></i> Best Photo candidate <kbd>B</kbd>
+            </button>
+            <div class="flex-grow-1">
+              <label class="form-label small mb-1" for="photo-viewer-reason">
+                Why it is inappropriate (optional, shown to the event's officers)
+              </label>
+              <input type="text" class="form-control" id="photo-viewer-reason" maxlength="500" data-viewer="reason">
+            </div>
+            <button type="button" class="btn btn-outline-danger" data-viewer-action="hidden" aria-pressed="false">
+              Inappropriate <kbd>I</kbd>
+            </button>
+            <a class="btn btn-outline-secondary" href="#" target="_blank" rel="noopener" data-viewer="full">
+              <i class="fas fa-up-right-from-square" aria-hidden="true"></i> Full size
+            </a>
+          </div>
+          <div class="text-danger small mt-2" role="alert" data-viewer="error" hidden></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  {{ photo_data|json_script:"photo-review-data" }}
+{% endif %}
+{% endblock modal %}
+
+{% block javascript %}
+{{ block.super }}
+<script src="{% static 'js/event_photo_review.js' %}"></script>
+{% endblock javascript %}

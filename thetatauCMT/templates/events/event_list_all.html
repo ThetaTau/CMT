@@ -6,9 +6,19 @@
 {% load static i18n %}
 {% block title %}Events{% endblock %}
 
+{% block css %}
+{{ block.super }}
+<link href="{% static 'css/event_photos.css' %}" rel="stylesheet">
+{% endblock css %}
+
 {% block content %}
 <div class="page-header d-flex flex-wrap align-items-center gap-2 mb-3">
   <h1 class="page-title mb-0">All Events</h1>
+  <div class="page-actions">
+    <a class="btn btn-outline-primary" href="{% url 'events:photo_review' %}">
+      <i class="fas fa-images" aria-hidden="true"></i> Review event photos
+    </a>
+  </div>
 </div>
 {#  {% render_table table %}#}
 {% if table.page %}

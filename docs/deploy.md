@@ -939,6 +939,43 @@ Regional Qualifier awards, once; announcing the winners does the same for the fi
 change a decision afterwards, an Admin clears "Results published" on the round in Django admin;
 emails and awards already sent stay sent.
 
+### 8.5 Upgrading into the Event Photos release
+
+Each event gets a photo page (Add or edit photos, on the event's page) and National Officers get a
+review grid, National > Event Photos, to mark Best Photo candidates and hide inappropriate photos.
+One migration, `events` 0015: new columns on event photos only (thumbnail, who uploaded it, the
+Best Photo and inappropriate marks, who reviewed it and when). New static files
+`css/event_photos.css` and `js/event_photo_review.js`. No new packages, settings, environment
+variables or scheduled tasks. Behavior changes to tell officers about:
+
+- The event Edit page, like the photo page, is now limited to the event chapter's officers,
+  National Officers and the member who created the event. It was open to any signed-in member, for
+  any chapter's event.
+- Deleting a photo also deletes its file from cloud storage (unless an older photo shares the
+  file). New photos each get their own folder: before, a new photo with the same file name as an
+  older one in the same chapter (phones reuse names such as `image.jpg`) overwrote the older
+  photo's file, because cloud storage overwrites same-named files.
+
+Run the standard flow in [§8](#8-updating-an-existing-deploy) (its `collectstatic` must run with
+the production settings), then:
+
+1. `python manage.py make_event_photo_thumbnails`, once. It makes the small copy the grids show
+   for every existing photo: one download and one upload per photo, so a large backlog takes a
+   while. Run it in a console; it only does the missing ones, so it is safe to stop and run again.
+   Photos it cannot read are listed and keep showing at full size. Until it has run, the grids
+   still work, just with the full-size photos.
+2. Confirm both new files are in the manifest:
+   `grep -oE '(event_photos|event_photo_review)\.[a-f0-9]{12}\.(css|js)' staticfiles/staticfiles.json`.
+3. Smoke test. As a chapter officer, open one of your events and use Add or edit photos: upload two
+   photos at once, change one description, delete one. As a plain member who did not create the
+   event, the event page has no Edit button and the photo page sends you back. As a National
+   Officer, open National > Event Photos: the grid loads quickly; mark a photo Best, click a photo
+   and move through them with the arrow keys, mark one inappropriate with a reason (its event page
+   then hides it from members and shows the reason to the event's officers), undo it, and mark the
+   page reviewed. Confirm `/features/` lists the two new entries and Rollbar stays quiet.
+4. Rollback: `git checkout <previous sha>` and reload. The new columns are harmless to the older
+   code, which reads the photos in their new folders fine.
+
 ---
 
 ## 9. Backups & tested restore

@@ -1,6 +1,7 @@
 import django_tables2 as tables
+from django.template.defaultfilters import pluralize
 from django.urls import reverse
-from django.utils.html import strip_tags
+from django.utils.html import format_html, format_html_join, strip_tags
 from django.utils.safestring import mark_safe
 from django.utils.text import Truncator
 
@@ -41,7 +42,7 @@ class EventTable(CMTTable):
                 [
                     ("chapter", tables.Column("Chapter")),
                     ("chapter__region", tables.Column("Region")),
-                    ("pictures", tables.Column("Pictures")),
+                    ("pictures", tables.Column("Pictures", orderable=False)),
                 ]
             )
         kwargs["extra_columns"] = extra_columns
@@ -71,15 +72,22 @@ class EventTable(CMTTable):
         url = reverse("regions:detail", kwargs={"slug": record.chapter.region.slug})
         return mark_safe(f'<a href="{url}">{value}</a>')
 
-    def render_pictures(self, value):
-        out = ""
-        pictures = value.all()
-        if pictures:
-            for picture in pictures:
-                if picture.image.name:
-                    value = (
-                        f'<a title="{picture.description}" href="{picture.image.url}" target="_blank">'
-                        f'<img src="{picture.image.url}" width="150" height="150"/></a>'
-                    )
-                    out += value
-        return mark_safe(out)
+    def render_pictures(self, value, record):
+        """Up to three small thumbnails, linking to the event's photos in the review grid."""
+        photos = [picture for picture in value.all() if picture.image]
+        if not photos:
+            return "None"
+        thumbnails = format_html_join(
+            "",
+            '<img src="{}" alt="{}" class="event-table-thumb" width="48" height="48" loading="lazy" decoding="async">',
+            ((picture.thumbnail_url, picture.description) for picture in photos[:3]),
+        )
+        url = f"{reverse('events:photo_review')}?event={record.pk}&show=all"
+        return format_html(
+            '<a href="{}" class="d-inline-flex align-items-center gap-1 text-nowrap" title="Review these photos">'
+            "{}<span>{} photo{}</span></a>",
+            url,
+            thumbnails,
+            len(photos),
+            pluralize(len(photos)),
+        )

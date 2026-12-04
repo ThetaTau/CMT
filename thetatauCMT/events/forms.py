@@ -4,7 +4,10 @@ from crispy_forms.layout import Fieldset, Layout, Row, Submit
 from dal import autocomplete, forward
 from django import forms
 from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.validators import FileExtensionValidator
 from django.forms.utils import pretty_name
+from django.template.defaultfilters import filesizeformat
 
 from core.choices import time_zone_choices
 from core.forms import TIME_INPUT_FORMATS_12H, DatePicker, TimePicker
@@ -13,6 +16,39 @@ from thetatauCMT.chapters.models import Chapter
 from thetatauCMT.regions.models import Region
 
 from .models import CalendarFeedSubscription, Event, Picture
+
+# Photo formats every browser shows. Pillow reports many phone JPEGs as "MPO".
+PHOTO_FORMATS = {"JPEG", "MPO", "PNG", "GIF", "WEBP"}
+PHOTO_EXTENSIONS = ["jpg", "jpeg", "jpe", "jfif", "png", "gif", "webp"]
+# Also makes iPhones send a JPEG instead of a HEIC photo.
+PHOTO_ACCEPT = "image/jpeg,image/png,image/gif,image/webp"
+PHOTO_TYPE_MESSAGE = (
+    "Use a JPEG, PNG, GIF or WebP photo. iPhone HEIC photos are not supported; export them as JPEG first."
+)
+MAX_PHOTO_MB = 20
+# One upload has to reach cloud storage within a single request.
+MAX_PHOTOS_PER_UPLOAD = 20
+
+
+class EventPhotoField(forms.ImageField):
+    """A photo every browser can show, no larger than ``MAX_PHOTO_MB``."""
+
+    default_error_messages = {"invalid_image": PHOTO_TYPE_MESSAGE}
+    default_validators = [FileExtensionValidator(PHOTO_EXTENSIONS, message=PHOTO_TYPE_MESSAGE)]
+
+    def to_python(self, data):
+        if data and getattr(data, "size", 0) > MAX_PHOTO_MB * 1024 * 1024:
+            raise ValidationError(
+                f"This photo is {filesizeformat(data.size)}. The limit is {MAX_PHOTO_MB} MB.", code="too_big"
+            )
+        upload = super().to_python(data)
+        if upload is not None and upload.image.format not in PHOTO_FORMATS:
+            raise ValidationError(PHOTO_TYPE_MESSAGE, code="invalid_image")
+        return upload
+
+
+class MultiplePhotoInput(forms.FileInput):
+    allow_multiple_selected = True
 
 
 def task_owner_roles_field():
@@ -77,7 +113,7 @@ class EventListFormHelper(FormHelper):
 
 
 class PictureForm(forms.ModelForm):
-    image = forms.ImageField(label="Photo")
+    image = EventPhotoField(label="Photo", widget=forms.ClearableFileInput(attrs={"accept": PHOTO_ACCEPT}))
 
     class Meta:
         model = Picture
@@ -96,6 +132,70 @@ class PictureForm(forms.ModelForm):
         # accessible name each control can get is an aria-label.
         for name, field in self.fields.items():
             field.widget.attrs.setdefault("aria-label", field.label or pretty_name(name))
+
+
+class EventPhotoUploadForm(forms.Form):
+    """Several photos at once, sharing one description.
+
+    A photo that fails its checks is left out, and named in ``rejected``, as long as
+    at least one photo passes; the rest are still added.
+    """
+
+    photos = forms.Field(
+        label="Photos",
+        widget=MultiplePhotoInput(attrs={"accept": PHOTO_ACCEPT, "class": "form-control"}),
+        help_text=f"Up to {MAX_PHOTOS_PER_UPLOAD} photos at a time, {MAX_PHOTO_MB} MB each: JPEG, PNG, GIF or WebP.",
+    )
+    description = forms.CharField(
+        label="Description and photographer",
+        widget=forms.Textarea(
+            attrs={
+                "rows": 2,
+                "class": "form-control",
+                "placeholder": "e.g. Group photo at the park, taken by Jordan Lee",
+            }
+        ),
+        help_text="Used for every photo in this upload. You can change each photo's description afterwards.",
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.rejected = []
+
+    def clean_photos(self):
+        uploads = [upload for upload in self.cleaned_data["photos"] if upload]
+        if len(uploads) > MAX_PHOTOS_PER_UPLOAD:
+            raise ValidationError(f"Choose up to {MAX_PHOTOS_PER_UPLOAD} photos at a time. You chose {len(uploads)}.")
+        field = EventPhotoField()
+        accepted = []
+        for upload in uploads:
+            try:
+                accepted.append(field.clean(upload))
+            except ValidationError as error:
+                self.rejected.append((upload.name, " ".join(error.messages)))
+        if not accepted:
+            raise ValidationError([f"{name}: {message}" for name, message in self.rejected])
+        return accepted
+
+
+class EventPhotoEditForm(forms.ModelForm):
+    class Meta:
+        model = Picture
+        fields = ["description"]
+        labels = {"description": "Description and photographer"}
+        widgets = {"description": forms.Textarea(attrs={"rows": 3, "class": "form-control"})}
+
+
+class BaseEventPhotoFormSet(forms.BaseModelFormSet):
+    def add_fields(self, form, index):
+        super().add_fields(form, index)
+        form.fields["DELETE"].label = "Delete this photo"
+        form.fields["DELETE"].widget.attrs["class"] = "form-check-input"
+
+
+EventPhotoFormSet = forms.modelformset_factory(
+    Picture, form=EventPhotoEditForm, formset=BaseEventPhotoFormSet, extra=0, can_delete=True
+)
 
 
 class EventForm(forms.ModelForm):

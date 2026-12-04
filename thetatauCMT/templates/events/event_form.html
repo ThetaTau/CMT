@@ -71,21 +71,6 @@
       </div>
     {% endif %}
 
-    <h2>Pictures</h2>
-    <link href="{% static 'css/project.css' %}" rel="stylesheet">
-    {{ forms.gear|crispy }}
-  {% for picture in object.pictures.all %}
-      {% if picture.image.name %}
-            <li>
-              <a href="{{ picture.image.url }}" target="_blank">
-                <img src="{{ picture.image.url }}" width="150" height="150"/>
-              </a>
-              <ul>
-                <li>{{ picture.description }}</li>
-              </ul>
-            </li><br>
-            {% endif %}
-          {% endfor %}
     <div class="control-group">
       <div class="controls">
         <input type="button" class='btn btn-secondary'
@@ -95,4 +80,11 @@
       </div>
     </div>
   </form>
+
+  {% include "events/_event_photos.html" %}
 {% endblock %}
+
+{% block css %}
+{{ block.super }}
+<link href="{% static 'css/event_photos.css' %}" rel="stylesheet">
+{% endblock css %}

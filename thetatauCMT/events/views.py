@@ -2,12 +2,15 @@ import logging
 
 from dal import autocomplete
 from django.contrib import messages
+from django.core.paginator import Paginator
 from django.db import transaction
+from django.db.models import F
 from django.db.utils import IntegrityError
 from django.forms.models import modelformset_factory
-from django.http import Http404
+from django.http import Http404, HttpResponseBadRequest, JsonResponse
 from django.http.response import HttpResponseRedirect
 from django.shortcuts import get_object_or_404, render
+from django.template.defaultfilters import pluralize
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -25,10 +28,63 @@ from core.views import (
 )
 from thetatauCMT.scores.models import ScoreType
 
-from .filters import EventListFilter
-from .forms import CalendarFeedSubscriptionForm, EventForm, EventListFormHelper, PictureForm, TaskFeedForm
-from .models import CalendarFeedSubscription, Event, Picture, can_delete_event
+from .filters import EventListFilter, PhotoReviewFilter
+from .forms import (
+    MAX_PHOTO_MB,
+    MAX_PHOTOS_PER_UPLOAD,
+    CalendarFeedSubscriptionForm,
+    EventForm,
+    EventListFormHelper,
+    EventPhotoFormSet,
+    EventPhotoUploadForm,
+    PictureForm,
+    TaskFeedForm,
+)
+from .models import CalendarFeedSubscription, Event, Picture, can_delete_event, can_edit_event
+from .photos import (
+    REVIEW_ACTIONS,
+    REVIEW_TAB_FILTERS,
+    REVIEW_TABS,
+    add_photos,
+    mark_reviewed,
+    photos_for,
+    review_photo,
+    review_queryset,
+    review_state,
+    tab_counts,
+)
 from .tables import EventTable
+
+EDIT_EVENT_MESSAGE = (
+    "Only this event's chapter officers, National Officers, and the member who created the event can edit it."
+)
+EDIT_PHOTOS_MESSAGE = (
+    "Only this event's chapter officers, National Officers, and the member who created the event can change "
+    "its photos."
+)
+
+
+def _event_from_url(kwargs):
+    """The event a date + slug URL names (the earliest when several match), or a 404."""
+    event = (
+        Event.objects.filter(
+            date__year=kwargs["year"],
+            date__month=kwargs["month"],
+            date__day=kwargs["day"],
+            slug=kwargs["event_slug"],
+        )
+        .order_by("pk")
+        .first()
+    )
+    if event is None:
+        raise Http404("No event matches the given query.")
+    return event
+
+
+def _wants_json(request):
+    return request.headers.get("x-requested-with") == "XMLHttpRequest" or "application/json" in request.headers.get(
+        "accept", ""
+    )
 
 
 def _safe_next(request, default):
@@ -172,6 +228,9 @@ class EventDetailView(LoginRequiredMixin, DetailView):
         context["my_rsvp_status"] = my_record.status if my_record else ""
         # Chapter officers of this event's chapter may soft-delete it.
         context["can_delete"] = can_delete_event(user, self.object)
+        context["can_edit"] = can_edit_event(user, self.object)
+        context["photos"] = photos_for(self.object, user, can_edit=context["can_edit"])
+        context["can_review_photos"] = user_is_national_officer(user)
         return context
 
 
@@ -361,21 +420,19 @@ class EventUpdateView(
     form_class = EventForm
     model = Event
 
+    def dispatch(self, request, *args, **kwargs):
+        if request.user.is_authenticated:
+            event = self.get_object()
+            if not can_edit_event(request.user, event):
+                messages.add_message(request, messages.ERROR, EDIT_EVENT_MESSAGE)
+                return HttpResponseRedirect(event.get_absolute_url())
+        return super().dispatch(request, *args, **kwargs)
+
     def get_object(self, queryset=None):
         # Match the detail view's non-enumerable date + slug lookup.
-        obj = (
-            Event.objects.filter(
-                date__year=self.kwargs["year"],
-                date__month=self.kwargs["month"],
-                date__day=self.kwargs["day"],
-                slug=self.kwargs["event_slug"],
-            )
-            .order_by("pk")
-            .first()
-        )
-        if obj is None:
-            raise Http404("No event matches the given query.")
-        return obj
+        if getattr(self, "_event", None) is None:
+            self._event = _event_from_url(self.kwargs)
+        return self._event
 
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
@@ -386,6 +443,9 @@ class EventUpdateView(
         context = super().get_context_data(**kwargs)
         context["sub_events"] = self.object.sub_events.select_related("chapter", "type").order_by("-date")
         context["can_delete"] = can_delete_event(self.request.user, self.object)
+        context["can_edit"] = True
+        context["photos"] = photos_for(self.object, self.request.user, can_edit=True)
+        context["can_review_photos"] = user_is_national_officer(self.request.user)
         return context
 
     def form_valid(self, form):
@@ -476,6 +536,76 @@ class EventDeleteView(LoginRequiredMixin, View):
         return HttpResponseRedirect(_safe_next(request, reverse("events:list")))
 
 
+class EventPhotosView(LoginRequiredMixin, TemplateView):
+    """Add photos to an event, change their descriptions, or delete them.
+
+    For the event's chapter officers, National Officers, and whoever created the event.
+    """
+
+    template_name = "events/event_photos.html"
+
+    def dispatch(self, request, *args, **kwargs):
+        if not request.user.is_authenticated:
+            return super().dispatch(request, *args, **kwargs)
+        self.event = _event_from_url(kwargs)
+        if not can_edit_event(request.user, self.event):
+            messages.add_message(request, messages.ERROR, EDIT_PHOTOS_MESSAGE)
+            return HttpResponseRedirect(self.event.get_absolute_url())
+        return super().dispatch(request, *args, **kwargs)
+
+    def _formset(self, data=None):
+        photos = self.event.pictures.annotate(uploaded_by_name=F("uploaded_by__name")).order_by("created", "pk")
+        return EventPhotoFormSet(data, queryset=photos, prefix="photos")
+
+    def get_context_data(self, **kwargs):
+        kwargs.setdefault("upload_form", EventPhotoUploadForm())
+        kwargs.setdefault("formset", self._formset())
+        kwargs["event"] = self.event
+        kwargs["max_photos_per_upload"] = MAX_PHOTOS_PER_UPLOAD
+        kwargs["max_photo_mb"] = MAX_PHOTO_MB
+        return super().get_context_data(**kwargs)
+
+    def post(self, request, *args, **kwargs):
+        if request.POST.get("form") == "upload":
+            return self._upload()
+        return self._save_changes()
+
+    def _upload(self):
+        form = EventPhotoUploadForm(self.request.POST, self.request.FILES)
+        if not form.is_valid():
+            messages.add_message(self.request, messages.ERROR, "No photos were added. Fix the problems marked below.")
+            return self.render_to_response(self.get_context_data(upload_form=form))
+        added = add_photos(self.event, form.cleaned_data["photos"], form.cleaned_data["description"])
+        messages.add_message(
+            self.request,
+            messages.SUCCESS,
+            f"Added {len(added)} photo{pluralize(len(added))} to '{self.event.name}'.",
+        )
+        if form.rejected:
+            skipped = "; ".join(f"{name} ({reason})" for name, reason in form.rejected)
+            messages.add_message(self.request, messages.WARNING, f"Not added: {skipped}")
+        return HttpResponseRedirect(self.event.get_photos_url())
+
+    def _save_changes(self):
+        formset = self._formset(self.request.POST)
+        if not formset.is_valid():
+            messages.add_message(self.request, messages.ERROR, "Nothing was saved. Fix the problems marked below.")
+            return self.render_to_response(self.get_context_data(formset=formset))
+        formset.save()
+        changed, deleted = len(formset.changed_objects), len(formset.deleted_objects)
+        if changed or deleted:
+            done = []
+            if changed:
+                done.append(f"updated {changed} description{pluralize(changed)}")
+            if deleted:
+                done.append(f"deleted {deleted} photo{pluralize(deleted)}")
+            message = f"{' and '.join(done).capitalize()} on '{self.event.name}'."
+            messages.add_message(self.request, messages.SUCCESS, message)
+        else:
+            messages.add_message(self.request, messages.INFO, "No changes were made.")
+        return HttpResponseRedirect(self.event.get_photos_url())
+
+
 class EventListView(LoginRequiredMixin, PagedFilteredTableView):
     # These next two lines tell the view to index lookups by username
     model = Event
@@ -504,6 +634,10 @@ class EventListView(LoginRequiredMixin, PagedFilteredTableView):
 class EventListAllView(EventListView, NatOfficerRequiredMixin):
     filter_chapter = False
     template_name = "events/event_list_all.html"
+
+    def get_queryset(self, **kwargs):
+        # The table shows each event's photo thumbnails.
+        return super().get_queryset(**kwargs).prefetch_related("pictures")
 
     def get_table_kwargs(self):
         return {"natoff": True}
@@ -559,6 +693,106 @@ class EventRejectView(NationalOfficerRequiredMixin, View):
             f"Rejected public event '{event.name}'.",
         )
         return HttpResponseRedirect(_safe_next(request, reverse("events:pending")))
+
+
+class PhotoReviewView(NationalOfficerRequiredMixin, TemplateView):
+    """Every chapter's event photos in one grid, for National Officers to review.
+
+    The grid shows small thumbnails that load as they scroll into view, a page at a
+    time, so a long backlog opens quickly.
+    """
+
+    template_name = "events/photo_review.html"
+    per_page_choices = (48, 96, 200)
+    default_per_page = 96
+
+    def _per_page(self):
+        try:
+            per_page = int(self.request.GET.get("per_page", self.default_per_page))
+        except ValueError:
+            return self.default_per_page
+        return per_page if per_page in self.per_page_choices else self.default_per_page
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        params = self.request.GET
+        filterset = PhotoReviewFilter(params, queryset=review_queryset())
+        photos = filterset.qs
+        tab = params.get("show") if params.get("show") in REVIEW_TAB_FILTERS else "review"
+        per_page = self._per_page()
+        counts = tab_counts(photos)
+        page = Paginator(photos.filter(REVIEW_TAB_FILTERS[tab]), per_page).get_page(params.get("page"))
+        page_photos = list(page.object_list)
+
+        query = params.copy()
+        query.pop("page", None)
+        tabs = []
+        for key, label, _condition in REVIEW_TABS:
+            query["show"] = key
+            tabs.append(
+                {"key": key, "label": label, "count": counts[key], "url": f"?{query.urlencode()}", "active": key == tab}
+            )
+        query["show"] = tab
+        filtered_event = None
+        if filterset.is_valid() and filterset.form.cleaned_data.get("event"):
+            filtered_event = Event.all_objects.filter(pk=filterset.form.cleaned_data["event"]).first()
+        without_event = query.copy()
+        without_event.pop("event", None)
+        context.update(
+            {
+                "filterset": filterset,
+                "tab": tab,
+                "tabs": tabs,
+                "page": page,
+                "page_range": page.paginator.get_elided_page_range(page.number, on_each_side=2, on_ends=1),
+                "photos": page_photos,
+                "photo_data": [review_state(photo) for photo in page_photos],
+                "unreviewed_ids": [photo.pk for photo in page_photos if photo.reviewed_at is None],
+                "page_query": query.urlencode(),
+                "per_page": per_page,
+                "per_page_choices": self.per_page_choices,
+                "filtered_event": filtered_event,
+                "without_event_url": f"?{without_event.urlencode()}",
+            }
+        )
+        return context
+
+
+class PhotoReviewActionView(NationalOfficerRequiredMixin, View):
+    """Mark one photo as a Best Photo candidate or inappropriate, or undo either. POST only.
+
+    Answers the review page's script with the photo's new state as JSON; a plain form
+    post goes back to ``next``.
+    """
+
+    http_method_names = ["post"]
+
+    def post(self, request, *args, **kwargs):
+        picture = get_object_or_404(
+            Picture.objects.select_related("event", "event__chapter", "uploaded_by"), pk=kwargs["pk"]
+        )
+        action = request.POST.get("action", "")
+        if action not in REVIEW_ACTIONS:
+            if _wants_json(request):
+                return JsonResponse({"error": "Unknown review action."}, status=400)
+            return HttpResponseBadRequest("Unknown review action.")
+        review_photo(picture, request.user, action, request.POST.get("reason", ""))
+        if _wants_json(request):
+            return JsonResponse(review_state(picture))
+        messages.add_message(request, messages.SUCCESS, REVIEW_ACTIONS[action])
+        return HttpResponseRedirect(_safe_next(request, reverse("events:photo_review")))
+
+
+class PhotoReviewMarkReviewedView(NationalOfficerRequiredMixin, View):
+    """Mark the photos shown on a review page as reviewed, so the "To review" tab moves on. POST only."""
+
+    http_method_names = ["post"]
+
+    def post(self, request, *args, **kwargs):
+        ids = [int(value) for value in request.POST.getlist("photo") if value.isdigit()]
+        count = mark_reviewed(Picture.objects.filter(pk__in=ids), request.user)
+        messages.add_message(request, messages.SUCCESS, f"Marked {count} photo{pluralize(count)} as reviewed.")
+        return HttpResponseRedirect(_safe_next(request, reverse("events:photo_review")))
 
 
 class EventCalendarView(LoginRequiredMixin, TemplateView):

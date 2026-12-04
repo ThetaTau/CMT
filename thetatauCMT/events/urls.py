@@ -33,6 +33,10 @@ urlpatterns = [
     path("pending/", views.EventPendingListView.as_view(), name="pending"),
     path("approve/<int:pk>/", views.EventApproveView.as_view(), name="approve"),
     path("reject/<int:pk>/", views.EventRejectView.as_view(), name="reject"),
+    # National Officers' review grid of every chapter's event photos.
+    path("photos/", views.PhotoReviewView.as_view(), name="photo_review"),
+    path("photos/<int:pk>/review/", views.PhotoReviewActionView.as_view(), name="photo_review_action"),
+    path("photos/reviewed/", views.PhotoReviewMarkReviewedView.as_view(), name="photo_review_mark"),
     path("autocomplete/", views.EventAutocomplete.as_view(), name="event-autocomplete"),
     path("add/", views.EventCreateView.as_view(), name="add"),
     path("copy/<int:pk>/", views.EventCopyView.as_view(), name="copy"),
@@ -49,6 +53,12 @@ urlpatterns = [
         "~<int:year>/<int:month>/<int:day>/<slug:event_slug>/delete/",
         views.EventDeleteView.as_view(),
         name="delete",
+    ),
+    # Add, describe and delete an event's photos (date + slug).
+    path(
+        "~<int:year>/<int:month>/<int:day>/<slug:event_slug>/photos/",
+        views.EventPhotosView.as_view(),
+        name="photos",
     ),
     # Converted to path with int and slug converters
     path(

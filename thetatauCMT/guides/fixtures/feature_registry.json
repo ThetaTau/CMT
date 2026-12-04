@@ -386,6 +386,21 @@
           "roles": ["regional director"]
         },
         {
+          "key": "event-photos",
+          "name": "Event photos",
+          "short_description": "Add photos to an event, change their descriptions, or delete them.",
+          "long_description": "Open the event from Chapter events and use Add or edit photos under Photos. Upload up to 20 photos at a time with one description and photographer, then change each photo's description or delete it on the same page. The event's chapter officers, National Officers and the member who created the event can change its photos, and everyone who can see the event sees them. Photos belong to one event, so there is no single page to link to here.",
+          "roles": ["vice regent"]
+        },
+        {
+          "key": "event-photo-review",
+          "name": "Review event photos",
+          "short_description": "Every chapter's event photos in one fast grid: mark Best Photo candidates and hide inappropriate photos.",
+          "long_description": "Thumbnails load as you scroll, a page at a time. To review holds the photos no National Officer has looked at yet; mark the page reviewed when you are done with it. Best Photo candidates and inappropriate photos have tabs of their own, and every tab filters by region, chapter, event date or a search. Click a photo to see it full size, then use the arrow keys, B and I to work through them. A photo marked inappropriate is hidden from members, while the event's officers still see it with your reason so they can delete it.",
+          "url_name": "events:photo_review",
+          "audience": "natoff"
+        },
+        {
           "key": "take-attendance",
           "name": "Take attendance",
           "short_description": "Mark who attended an event, in bulk, from the event's own page.",

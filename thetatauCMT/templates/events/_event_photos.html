@@ -1,0 +1,38 @@
+{# The event's photos as thumbnails. Context: event, photos (photos_for), can_edit, can_review_photos. #}
+<section id="photos" class="mt-4">
+  <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+    <h3 class="mb-0">Photos</h3>
+    {% if can_edit %}
+      <a class="btn btn-outline-primary btn-sm" href="{{ event.get_photos_url }}">
+        <i class="fas fa-images" aria-hidden="true"></i> Add or edit photos
+      </a>
+    {% endif %}
+    {% if can_review_photos and photos %}
+      <a class="btn btn-outline-secondary btn-sm" href="{% url 'events:photo_review' %}?event={{ event.pk }}&amp;show=all">
+        <i class="fas fa-table-cells" aria-hidden="true"></i> Review in the photo grid
+      </a>
+    {% endif %}
+  </div>
+  {% if photos %}
+    <div class="photo-grid">
+      {% for photo in photos %}
+        <figure class="photo-tile{% if photo.inappropriate %} is-hidden{% endif %}">
+          <a class="photo-thumb" href="{{ photo.image.url }}" target="_blank" rel="noopener" title="Open the full-size photo">
+            <img src="{{ photo.thumbnail_url }}" alt="{{ photo.description }}" loading="lazy" decoding="async">
+          </a>
+          <figcaption>
+            {% if photo.inappropriate %}
+              <span class="badge text-bg-danger">Hidden from members</span>
+              <span class="d-block small text-danger">
+                A National Officer marked this photo inappropriate{% if photo.inappropriate_reason %}: {{ photo.inappropriate_reason }}{% else %}.{% endif %}
+              </span>
+            {% endif %}
+            {{ photo.description|truncatechars:140 }}
+          </figcaption>
+        </figure>
+      {% endfor %}
+    </div>
+  {% else %}
+    <p class="text-body-secondary">No photos yet.</p>
+  {% endif %}
+</section>

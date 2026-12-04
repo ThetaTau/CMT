@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+{% load static %}
+{% load crispy_forms_tags %}
+
+{% block title %}Photos: {{ event.name }}{% endblock %}
+
+{% block css %}
+{{ block.super }}
+<link href="{% static 'css/event_photos.css' %}" rel="stylesheet">
+{% endblock css %}
+
+{% block content %}
+<div class="page-header d-flex flex-wrap align-items-center gap-2 mb-2">
+  <h1 class="page-title mb-0">Photos: {{ event.name }}</h1>
+  <div class="page-actions d-flex gap-2">
+    <a class="btn btn-outline-secondary" href="{{ event.get_absolute_url }}">
+      <i class="fas fa-circle-info" aria-hidden="true"></i> Event details
+    </a>
+  </div>
+</div>
+<p class="text-body-secondary">
+  {{ event.date|date:"F j, Y" }}, {{ event.chapter|default:"National event" }}.
+  The event's chapter officers, National Officers, and the member who created the event can change these photos.
+</p>
+
+<div class="card mb-4">
+  <div class="card-body">
+    <h2 class="h4 card-title">Add photos</h2>
+    <form method="post" enctype="multipart/form-data" id="photo-upload-form"
+          data-max-files="{{ max_photos_per_upload }}" data-max-mb="{{ max_photo_mb }}">
+      {% csrf_token %}
+      <input type="hidden" name="form" value="upload">
+      {{ upload_form|crispy }}
+      <div class="alert alert-warning py-2" id="photo-upload-warning" role="alert" hidden></div>
+      <button type="submit" class="btn btn-primary" id="photo-upload-button">
+        <i class="fas fa-upload" aria-hidden="true"></i> Upload photos
+      </button>
+    </form>
+  </div>
+</div>
+
+<div class="card" id="current-photos">
+  <div class="card-body">
+    <h2 class="h4 card-title">Photos on this event ({{ formset.total_form_count }})</h2>
+    {% if formset.forms %}
+      <form method="post" id="photo-edit-form">
+        {% csrf_token %}
+        <input type="hidden" name="form" value="edit">
+        {{ formset.management_form }}
+        {% for error in formset.non_form_errors %}
+          <div class="alert alert-danger">{{ error }}</div>
+        {% endfor %}
+        <div class="photo-grid photo-grid-wide mb-3">
+          {% for form in formset %}
+            {% with photo=form.instance %}
+              <div class="photo-card{% if photo.inappropriate %} is-hidden{% endif %}{% if form.DELETE.value %} is-deleting{% endif %}" data-photo-card>
+                {{ form.id }}
+                <a class="photo-thumb" href="{{ photo.image.url }}" target="_blank" rel="noopener" title="Open the full-size photo">
+                  <img src="{{ photo.thumbnail_url }}" alt="{{ photo.description }}" loading="lazy" decoding="async">
+                </a>
+                {% if photo.inappropriate %}
+                  <div class="small text-danger">
+                    <span class="badge text-bg-danger">Hidden from members</span>
+                    A National Officer marked this photo inappropriate{% if photo.inappropriate_reason %}: {{ photo.inappropriate_reason }}{% else %}.{% endif %}
+                  </div>
+                {% endif %}
+                <label class="form-label small mb-0" for="{{ form.description.id_for_label }}">{{ form.description.label }}</label>
+                {{ form.description }}
+                {% for error in form.description.errors %}
+                  <div class="invalid-feedback d-block">{{ error }}</div>
+                {% endfor %}
+                <div class="form-check">
+                  {{ form.DELETE }}
+                  <label class="form-check-label" for="{{ form.DELETE.id_for_label }}">{{ form.DELETE.label }}</label>
+                </div>
+                <div class="small text-body-secondary">
+                  Added {{ photo.created|date:"M j, Y" }}{% if photo.uploaded_by_name %} by {{ photo.uploaded_by_name }}{% endif %}
+                </div>
+              </div>
+            {% endwith %}
+          {% endfor %}
+        </div>
+        <button type="submit" class="btn btn-primary">Save changes</button>
+      </form>
+    {% else %}
+      <p class="text-body-secondary mb-0">No photos yet.</p>
+    {% endif %}
+  </div>
+</div>
+{% endblock content %}
+
+{% block javascript %}
+{{ block.super }}
+<script>
+  (function () {
+    // Grey out a photo while its "Delete this photo" box is ticked.
+    document.querySelectorAll("[data-photo-card] input[name$='-DELETE']").forEach(function (box) {
+      box.addEventListener("change", function () {
+        box.closest("[data-photo-card]").classList.toggle("is-deleting", box.checked);
+      });
+    });
+
+    // Catch too many or too large photos before the upload starts, and say an upload is under way.
+    var form = document.getElementById("photo-upload-form");
+    var input = form.querySelector("input[type=file]");
+    var warning = document.getElementById("photo-upload-warning");
+    var button = document.getElementById("photo-upload-button");
+    var maxFiles = Number(form.dataset.maxFiles);
+    var maxBytes = Number(form.dataset.maxMb) * 1024 * 1024;
+
+    function problems() {
+      var files = Array.prototype.slice.call(input.files || []);
+      var found = [];
+      if (files.length > maxFiles) {
+        found.push("Choose up to " + maxFiles + " photos at a time. You chose " + files.length + ".");
+      }
+      var large = files.filter(function (file) { return file.size > maxBytes; });
+      if (large.length) {
+        found.push("Larger than " + form.dataset.maxMb + " MB, so they will not be added: " +
+          large.map(function (file) { return file.name; }).join(", ") + ".");
+      }
+      return found;
+    }
+
+    input.addEventListener("change", function () {
+      var found = problems();
+      warning.textContent = found.join(" ");
+      warning.hidden = !found.length;
+    });
+
+    form.addEventListener("submit", function (event) {
+      if ((input.files || []).length > maxFiles) {
+        event.preventDefault();
+        warning.textContent = problems().join(" ");
+        warning.hidden = false;
+        return;
+      }
+      button.disabled = true;
+      button.textContent = "Uploading, please wait...";
+    });
+  })();
+</script>
+{% endblock javascript %}

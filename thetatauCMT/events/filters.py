@@ -1,12 +1,14 @@
 # filters.py
 import django_filters
+from django import forms
+from django.db.models import Q
 
-from core.filters import DateRangeFilter
+from core.filters import DateRangeFilter, DynamicScopeFilterSetMixin
 from thetatauCMT.chapters.models import Chapter
 from thetatauCMT.regions.models import Region
 from thetatauCMT.scores.models import ScoreType
 
-from .models import Event
+from .models import Event, Picture
 
 
 class EventListFilter(django_filters.FilterSet):
@@ -87,4 +89,53 @@ class EventListFilter(django_filters.FilterSet):
             queryset = queryset.filter(pictures__isnull=False).distinct()
         elif value == "False":
             queryset = queryset.filter(pictures__isnull=True)
+        return queryset
+
+
+class PhotoReviewFilter(DynamicScopeFilterSetMixin, django_filters.FilterSet):
+    """The National Officers' photo review grid."""
+
+    q = django_filters.CharFilter(label="Search", method="filter_q")
+    region = django_filters.ChoiceFilter(label="Region", empty_label="All regions", method="filter_region")
+    chapter = django_filters.ChoiceFilter(
+        label="Chapter", empty_label="All chapters", field_name="event__chapter__slug"
+    )
+    date_from = django_filters.DateFilter(
+        label="Event from", field_name="event__date", lookup_expr="gte", widget=forms.DateInput(attrs={"type": "date"})
+    )
+    date_to = django_filters.DateFilter(
+        label="Event to", field_name="event__date", lookup_expr="lte", widget=forms.DateInput(attrs={"type": "date"})
+    )
+    event = django_filters.NumberFilter(field_name="event", widget=forms.HiddenInput)
+
+    class Meta:
+        model = Picture
+        fields = []
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # "All regions" already covers everything, so "national" picks the national events.
+        region = self.filters["region"]
+        region.extra["choices"] = [
+            (value, "National events" if value == "national" else label) for value, label in region.extra["choices"]
+        ]
+        for field in self.form.fields.values():
+            css = (
+                "form-select form-select-sm"
+                if isinstance(field.widget, forms.Select)
+                else "form-control form-control-sm"
+            )
+            field.widget.attrs.setdefault("class", css)
+        self.form.fields["q"].widget.attrs.setdefault("placeholder", "Event name or description")
+
+    def filter_q(self, queryset, name, value):
+        return queryset.filter(Q(event__name__icontains=value) | Q(description__icontains=value))
+
+    def filter_region(self, queryset, name, value):
+        if value == "national":
+            return queryset.filter(event__chapter__isnull=True)
+        if value == "candidate_chapter":
+            return queryset.filter(event__chapter__candidate_chapter=True)
+        if value:
+            return queryset.filter(event__chapter__region__slug=value)
         return queryset

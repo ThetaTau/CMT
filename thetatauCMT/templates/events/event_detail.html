@@ -4,12 +4,19 @@
 
 {% block title %}Event: {{ object.name }}{% endblock %}
 
+{% block css %}
+{{ block.super }}
+<link href="{% static 'css/event_photos.css' %}" rel="stylesheet">
+{% endblock css %}
+
 {% block content %}
 <div class="container">
   <div class="page-header d-flex flex-wrap align-items-center gap-2 mb-3">
     <h1 class="page-title mb-0">{{ object.name }}</h1>
     <div class="page-actions">
-      <a class="btn btn-primary" href="{{ object.get_update_url }}" role="button">Edit</a>
+      {% if can_edit %}
+        <a class="btn btn-primary" href="{{ object.get_update_url }}" role="button">Edit</a>
+      {% endif %}
       {% if request.is_officer or request.is_nat_officer or user.is_admin %}
         <a class="btn btn-outline-primary" href="{{ object.get_attendance_url }}" role="button">
           <i class="fas fa-clipboard-check"></i> Attendance
@@ -166,6 +173,8 @@
       </table>
     </div>
   {% endif %}
+
+  {% include "events/_event_photos.html" %}
 
   {# ---- Attendance (WI-3..WI-6, RSVP WI-10) ---- #}
   <div class="d-flex flex-wrap align-items-center gap-2 mt-4">
