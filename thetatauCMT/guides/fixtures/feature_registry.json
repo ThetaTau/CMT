@@ -60,7 +60,7 @@
         {
           "key": "home-dashboard",
           "name": "Home dashboard",
-          "short_description": "Announcements, the tasks your chapter still owes, and your chapter's numbers, including its class years, membership changes, events and submissions by category, GPA, service hours and funds raised, on one page.",
+          "short_description": "Announcements, the tasks your chapter still owes, and your chapter's numbers, including its class years, membership changes, events and submissions by category, GPA, service hours, funds raised and score against the last biennium, on one page.",
           "url_name": "home"
         },
         {
@@ -1234,6 +1234,16 @@
           "name": "Dashboard highlights",
           "short_description": "Service, PD and brotherhood hours and events with the chapter that has the most of each, initiations this calendar year, the largest PNM class, most growth, average chapter size and petitions out for a vote.",
           "long_description": "The Highlights tab of the national and region dashboards. Pick the region and academic year at the top. Events count once they have been held. PD and brotherhood hours are each event's length times the members and PNMs who attended; service hours are what members report each semester. Most growth compares each chapter's student members with a year ago, the average leaves out candidate chapters, and petitions are listed while their ballot is open.",
+          "url_name": "regions:dashboard",
+          "url_kwargs": {"slug": "national"},
+          "audience": "natoff",
+          "roles": ["regional director"]
+        },
+        {
+          "key": "dashboard-biennium-scores",
+          "name": "Scores against the last biennium",
+          "short_description": "Chapter scores as they stood on a day you pick, against another day (by default the same day one biennium earlier), to see whether chapters are ahead of the last biennium.",
+          "long_description": "The Biennium to date section of the Chapter Scores tab on the national and region dashboards. Pick the region at the top. The cards show the average chapter's points, overall and by section, and how many chapters have more points than on the second date; the chart shows each chapter on both dates. Picking the first date moves the second to the same day one biennium earlier. Events and submissions count once they are dated and recorded in CMT by that date. Chapter GPA, membership, PNMs initiated, service hours and societies are worked out each semester, so they count once their semester is over. Your Home page shows the same comparison for your own chapter.",
           "url_name": "regions:dashboard",
           "url_kwargs": {"slug": "national"},
           "audience": "natoff",

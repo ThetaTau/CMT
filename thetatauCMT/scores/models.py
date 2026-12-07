@@ -3,11 +3,30 @@ from collections import defaultdict
 from enum import Enum
 
 from django.db import models
-from django.db.models import Sum
+from django.db.models import Case, Q, Sum, Value, When
 from django.db.models.functions import Round
 
-from core.models import BIENNIUM_YEARS, YearTermModel
+from core.models import BIENNIUM_YEARS, Semester, YearTermModel
 from thetatauCMT.chapters.models import Chapter
+
+# Score types whose value the `score_calculate_extras` command computes directly (from membership /
+# service-hour / GPA / org data), rather than by summing Event/Submission rows. The command's
+# end-of-year Event/Sub recompute must skip them, otherwise it would overwrite them with 0 (e.g.
+# "service-hours" is type Evt but its events always score 0 because the real hours live on the
+# membership tab).
+COMMAND_COMPUTED_SLUGS = [
+    "pledge-ratio",
+    "membership",
+    "service-hours",
+    "gpa",
+    "societies",
+]
+
+
+def biennium_start_year(day):
+    """The year the biennium under way on `day` began: each one starts in the Fall of a convention year."""
+    year = day.year if day.month >= 7 else day.year - 1
+    return year if year % 2 else year - 1
 
 
 class ScoreType(models.Model):
@@ -93,6 +112,19 @@ class ScoreType(models.Model):
         if total is None:
             total = 0
         return round(min(total, self.term_points), 2)
+
+    def year_scores(self, fall, spring):
+        """A Fall term's total and the following Spring's, as they score.
+
+        Each term is capped at `term_points`. An academic year is a Fall term plus the
+        following Spring term, and the two together may not exceed `points`. Fall keeps its
+        full value and Spring is trimmed to whatever room is left (never below zero). This is
+        symmetric, so the stored values are stable no matter which term is saved.
+        """
+        fall, spring = (round(min(total, self.term_points), 2) for total in (fall, spring))
+        if fall + spring > self.points:
+            spring = max(self.points - fall, 0)
+        return fall, spring
 
     @classmethod
     def annotate_chapter_score(cls, chapter, start_year=None, qs=None):
@@ -223,21 +255,10 @@ class ScoreType(models.Model):
         score = self.chapter_score(chapter, date)
         date_opp = datetime.date(year_opp, month, 1)
         score_opp = self.chapter_score(chapter, date_opp)
-        # Each term is already capped at self.term_points by chapter_score.
-        # An academic year is a Fall term plus the following Spring term, and the
-        # two together may not exceed self.points. Fall keeps its full value and
-        # Spring is trimmed to whatever room is left (never below zero). This is
-        # symmetric, so the stored values are stable no matter which term is saved.
         if term == "fa":
-            fall_score, spring_score = score, score_opp
+            score, score_opp = self.year_scores(score, score_opp)
         else:
-            fall_score, spring_score = score_opp, score
-        if fall_score + spring_score > self.points:
-            spring_score = max(self.points - fall_score, 0)
-        if term == "fa":
-            score, score_opp = fall_score, spring_score
-        else:
-            score, score_opp = spring_score, fall_score
+            score_opp, score = self.year_scores(score_opp, score)
         try:
             score_chapter = self.chapters.get(chapter=chapter, year=year, term=term)
         except ScoreChapter.DoesNotExist:
@@ -250,6 +271,10 @@ class ScoreType(models.Model):
             score_chapter_opp = ScoreChapter(chapter=chapter, type=self, year=year_opp, term=term_opp)
         score_chapter_opp.score = score_opp
         score_chapter_opp.save()
+
+
+# Section codes in display order: Brotherhood, Operate, Professional, Service.
+SECTIONS = [section.value[0] for section in ScoreType.SECTION]
 
 
 class ScoreChapter(YearTermModel):
@@ -289,6 +314,76 @@ class ScoreChapter(YearTermModel):
         for chapter, score in grouped_scores.items():
             grouped_scores[chapter]["total"] = round(score["Bro"] + score["Ops"] + score["Ser"] + score["Pro"], 2)
         return grouped_scores.values()
+
+    @classmethod
+    def biennium_to_date(cls, chapters, day):
+        """Each chapter's points for the biennium under way on `day`, as they stood that day.
+
+        Events and submissions count once they are dated and recorded by `day`, under the same
+        term and academic-year caps as the stored scores. The types `score_calculate_extras`
+        works out keep no history, so their stored score counts once its semester is over.
+        Returns ``{chapter id: {section: points, ..., "total": points}}`` for the chapters with
+        anything on record.
+        """
+        from thetatauCMT.events.models import Event
+        from thetatauCMT.submissions.models import Submission
+
+        start_year = biennium_start_year(day)
+        types = {score_type.pk: score_type for score_type in ScoreType.objects.all()}
+        worked_out = [
+            pk
+            for pk, score_type in types.items()
+            if score_type.type == "Spe" or score_type.slug in COMMAND_COMPUTED_SLUGS
+        ]
+        term = Case(When(date__month__gte=7, then=Value("fa")), default=Value("sp"), output_field=models.CharField())
+        term_totals = defaultdict(float)
+        for model in (Event, Submission):
+            rows = (
+                model.objects.filter(
+                    chapter__in=chapters,
+                    date__gte=datetime.date(start_year, 7, 1),
+                    date__lte=day,
+                    created__date__lte=day,
+                )
+                .exclude(type__in=worked_out)
+                .annotate(term=term)
+                .values_list("chapter", "type", "date__year", "term")
+                .annotate(total=Sum("score"))
+                .order_by()
+            )
+            for chapter, type_id, year, term_code, total in rows:
+                term_totals[chapter, type_id, year, term_code] += total
+
+        scores = defaultdict(lambda: dict.fromkeys(SECTIONS, 0.0))
+        # A Fall and the following Spring are capped together, one academic year at a time.
+        academic_years = {
+            (chapter, type_id, year if term_code == "fa" else year - 1)
+            for chapter, type_id, year, term_code in term_totals
+        }
+        for chapter, type_id, year in academic_years:
+            score_type = types[type_id]
+            fall, spring = score_type.year_scores(
+                term_totals.get((chapter, type_id, year, "fa"), 0),
+                term_totals.get((chapter, type_id, year + 1, "sp"), 0),
+            )
+            scores[chapter][score_type.section] += fall + spring
+
+        over = Q()
+        for semester in (Semester(start_year, "fa").shift(count) for count in range(4)):
+            if semester.date_range()[1] <= day:
+                over |= Q(year=semester.year, term=semester.term)
+        if over:
+            for chapter, section, total in (
+                cls.objects.filter(over, chapter__in=chapters, type__in=worked_out)
+                .values_list("chapter", "type__section")
+                .annotate(total=Sum("score"))
+                .order_by()
+            ):
+                scores[chapter][section] += total
+
+        for row in scores.values():
+            row["total"] = sum(row[section] for section in SECTIONS)
+        return dict(scores)
 
     def update_score(self):
         # Delegate to the single source of truth so the same term + year caps

@@ -1419,3 +1419,85 @@ def test_highlights_list_the_petitions_out_for_a_vote(natoff_viewer):
         petitions[0].children[0].href == Ballot.objects.get(name="Utah Candidate Chapter Petition").get_absolute_url()
     )
     assert petitions[0].children[1].children.startswith(" Candidate Chapter Petition, voting closes ")
+
+
+# ---------------------------------------------------------------------------
+# Chapter Scores tab: Biennium to date
+# ---------------------------------------------------------------------------
+
+
+def _held(chapter, slug, day, score):
+    """An event of score type `slug` held, and recorded in CMT, on `day`."""
+    from thetatauCMT.events.tests.factories import EventFactory
+    from thetatauCMT.scores.models import ScoreType
+
+    return EventFactory(
+        chapter=chapter,
+        type=ScoreType.objects.get(slug=slug),
+        date=day,
+        score=score,
+        created=timezone.make_aware(datetime.datetime.combine(day, datetime.time(12))),
+    )
+
+
+@pytest.mark.django_db
+def test_biennium_scores_compare_each_chapter_with_the_second_date(natoff_viewer):
+    from thetatauCMT.regions import dashboard as d
+
+    region = _region("Biennium Region")
+    alpha = _chapter(region, "alpha")
+    beta = _chapter(region, "beta")
+    for chapter, slug, day, score in [
+        (alpha, "lockin", datetime.date(2025, 9, 1), 30),
+        (alpha, "service-project", datetime.date(2026, 2, 1), 50),
+        (beta, "lockin", datetime.date(2025, 10, 1), 10),
+        # The biennium before.
+        (alpha, "lockin", datetime.date(2023, 9, 1), 20),
+        (beta, "service-project", datetime.date(2023, 10, 1), 40),
+    ]:
+        _held(chapter, slug, day, score)
+
+    result = d.biennium_scores(region.slug, "2026-03-15", "2024-03-15", "light")
+    ids = [card_id for card_id, _, _ in d.BIENNIUM_CARDS]
+    assert dict(zip(ids, result)) == {
+        "biennium-total": "45",
+        "biennium-bro": "20",
+        "biennium-ops": "0",
+        "biennium-pro": "0",
+        "biennium-ser": "25",
+        "biennium-ahead": "1 of 2",
+    }
+    assert dict(zip(ids, result[len(ids) :])) == {
+        "biennium-total": "▲ 15 (50%) vs Mar 15, 2024",
+        "biennium-bro": "▲ 10 (100%) vs Mar 15, 2024",
+        "biennium-ops": "No change vs Mar 15, 2024",
+        "biennium-pro": "No change vs Mar 15, 2024",
+        "biennium-ser": "▲ 5 (25%) vs Mar 15, 2024",
+        "biennium-ahead": "1 chapter behind",
+    }
+    assert [(trace.name, list(trace.x), list(trace.y)) for trace in result[-1].data] == [
+        ("As of Mar 15, 2026", ["alpha", "beta"], [80, 10]),
+        ("As of Mar 15, 2024", ["alpha", "beta"], [20, 40]),
+    ]
+
+
+@pytest.mark.django_db
+def test_biennium_scores_need_a_signed_in_viewer():
+    from thetatauCMT.regions import dashboard as d
+
+    result = d.biennium_scores("national", None, None, "light")
+    assert result[:-1] == [""] * (2 * len(d.BIENNIUM_CARDS))
+    assert len(result[-1].data) == 0
+
+
+def test_the_second_date_moves_to_the_same_day_a_biennium_before_the_first():
+    from thetatauCMT.regions.dashboard import _on_year, compare_a_biennium_before, populate_biennium_dates
+
+    today = timezone.localdate()
+    assert populate_biennium_dates("/") == (today.isoformat(),) * 3
+    assert compare_a_biennium_before("2025-12-07") == "2023-12-07"
+    assert compare_a_biennium_before("2024-02-29") == "2022-02-28"
+    # Nothing picked, or a day still to come, means today.
+    a_biennium_ago = _on_year(today, today.year - 2).isoformat()
+    assert compare_a_biennium_before(None) == a_biennium_ago
+    assert compare_a_biennium_before((today + datetime.timedelta(days=30)).isoformat()) == a_biennium_ago

@@ -1,8 +1,12 @@
 import datetime
 
 import pytest
+from django.utils import timezone
 
-from thetatauCMT.scores.models import ScoreChapter, ScoreType
+from thetatauCMT.events.models import Event
+from thetatauCMT.events.tests.factories import EventFactory
+from thetatauCMT.scores.models import ScoreChapter, ScoreType, biennium_start_year
+from thetatauCMT.submissions.models import Submission
 from thetatauCMT.submissions.tests.factories import SubmissionFactory
 
 # ---------------------------------------------------------------------------
@@ -337,3 +341,95 @@ def test_annotate_chapter_score_ignores_neighboring_biennia(chapter):
     assert row["score3"] == 0.0
     assert row["score4"] == 0.0
     assert row["total"] == 0.0
+
+
+# ---------------------------------------------------------------------------
+# ScoreChapter.biennium_to_date: each chapter's points as they stood on a day
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "day, start_year",
+    [
+        (datetime.date(2024, 12, 7), 2023),
+        (datetime.date(2025, 6, 30), 2023),
+        (datetime.date(2025, 7, 1), 2025),
+        (datetime.date(2026, 12, 7), 2025),
+        (datetime.date(2027, 6, 30), 2025),
+    ],
+)
+def test_biennium_start_year_is_the_fall_of_a_convention_year(day, start_year):
+    assert biennium_start_year(day) == start_year
+
+
+def _noon(day):
+    return timezone.make_aware(datetime.datetime.combine(day, datetime.time(12)))
+
+
+def _held(chapter, slug, day, score, recorded=None):
+    """An event of score type `slug` held on `day` and recorded in CMT on `recorded` (`day` by default)."""
+    return EventFactory(
+        chapter=chapter,
+        type=ScoreType.objects.get(slug=slug),
+        date=day,
+        score=score,
+        created=_noon(recorded or day),
+    )
+
+
+def _clean_chapter(chapter):
+    """Isolate a chapter from any rows leaked by --reuse-db."""
+    Event.all_objects.filter(chapter=chapter).delete()
+    Submission.objects.filter(chapter=chapter).delete()
+    ScoreChapter.objects.filter(chapter=chapter).delete()
+
+
+@pytest.mark.django_db
+def test_biennium_to_date_counts_what_was_dated_and_recorded_by_the_day(chapter):
+    _clean_chapter(chapter)
+    _held(chapter, "alumni-active", datetime.date(2024, 10, 1), 10)
+    _held(chapter, "service-project", datetime.date(2023, 7, 1), 20)
+    newsletter = SubmissionFactory(
+        chapter=chapter, type=ScoreType.objects.get(slug="newsletter"), date=datetime.date(2024, 2, 1)
+    )
+    Submission.objects.filter(pk=newsletter.pk).update(score=8, created=_noon(datetime.date(2024, 2, 1)))
+    # Recorded after the day, held after it though scheduled before, and the biennium before.
+    _held(chapter, "alumni-active", datetime.date(2024, 11, 1), 5, recorded=datetime.date(2025, 1, 15))
+    _held(chapter, "alumni-active", datetime.date(2024, 12, 20), 5, recorded=datetime.date(2024, 11, 1))
+    _held(chapter, "service-project", datetime.date(2023, 6, 30), 30)
+
+    assert ScoreChapter.biennium_to_date([chapter], datetime.date(2024, 12, 7)) == {
+        chapter.pk: {"Bro": 10, "Ops": 8, "Pro": 0, "Ser": 20, "total": 38}
+    }
+
+
+@pytest.mark.django_db
+def test_biennium_to_date_caps_each_term_and_academic_year(chapter):
+    _clean_chapter(chapter)
+    # Lock-In scores up to 30 a term, Brotherhood Activity for Alumni up to 40 a year.
+    for day in (datetime.date(2023, 9, 1), datetime.date(2023, 10, 1)):
+        _held(chapter, "lockin", day, 25)
+    _held(chapter, "alumni-active", datetime.date(2023, 11, 1), 30)
+    _held(chapter, "alumni-active", datetime.date(2024, 3, 1), 30)
+    # The next academic year starts over.
+    _held(chapter, "alumni-active", datetime.date(2024, 9, 1), 15)
+
+    scores = ScoreChapter.biennium_to_date([chapter], datetime.date(2024, 12, 7))
+    assert scores[chapter.pk]["Bro"] == 30 + 40 + 15
+
+
+@pytest.mark.django_db
+def test_biennium_to_date_counts_semester_scores_once_the_semester_is_over(chapter):
+    _clean_chapter(chapter)
+    gpa = ScoreType.objects.get(slug="gpa")
+    for year, term, points in [(2023, "sp", 50), (2023, "fa", 10), (2024, "sp", 12), (2024, "fa", 14)]:
+        ScoreChapter.objects.create(chapter=chapter, type=gpa, year=year, term=term, score=points)
+    # Service hours score from the hours members report, never from events.
+    service_hours = ScoreType.objects.get(slug="service-hours")
+    ScoreChapter.objects.create(chapter=chapter, type=service_hours, year=2024, term="sp", score=20)
+    _held(chapter, "service-hours", datetime.date(2024, 3, 1), 99)
+
+    assert ScoreChapter.biennium_to_date([chapter], datetime.date(2024, 12, 7)) == {
+        chapter.pk: {"Bro": 0, "Ops": 0, "Pro": 22, "Ser": 20, "total": 42}
+    }
+    assert ScoreChapter.biennium_to_date([chapter], datetime.date(2025, 1, 1))[chapter.pk]["Pro"] == 36

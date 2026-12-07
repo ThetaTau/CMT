@@ -276,6 +276,19 @@ def _on_year(day, year):
         return day.replace(year=year, day=28)
 
 
+def _picked_day(value, default):
+    """The day a date picker holds, or `default` when it holds none; never later than today."""
+    try:
+        day = datetime.date.fromisoformat(str(value)[:10])
+    except ValueError:
+        day = default
+    return min(day, timezone.localdate())
+
+
+def _day_label(day):
+    return f"{day:%b} {day.day}, {day.year}"
+
+
 def class_standing(graduation_year, today):
     """Freshman to Senior from the expected graduation year, or "5th year +" once it has passed."""
     years_left = graduation_year - academic_encompass_start_end_date(today)[1].year
@@ -400,6 +413,23 @@ MEMBERSHIP_CARDS = [
 ]
 EXPANSION_CARDS = [("highlight-candidate-chapters", "Candidate chapters", "active")]
 HIGHLIGHT_CARDS = PROGRAM_CARDS + MEMBERSHIP_CARDS + EXPANSION_CARDS
+# The Chapter Scores tab's Biennium to date cards; each note compares the two dates picked.
+BIENNIUM_CARDS = [
+    ("biennium-total", "Average chapter", "points, among chapters with points"),
+    ("biennium-bro", "Brotherhood", "average chapter"),
+    ("biennium-ops", "Operate", "average chapter"),
+    ("biennium-pro", "Professional", "average chapter"),
+    ("biennium-ser", "Service", "average chapter"),
+    ("biennium-ahead", "Chapters ahead", "more points than on the second date"),
+]
+# The average chapter's figure behind each of the first five cards.
+BIENNIUM_AVERAGES = {
+    "biennium-total": "total",
+    "biennium-bro": "Bro",
+    "biennium-ops": "Ops",
+    "biennium-pro": "Pro",
+    "biennium-ser": "Ser",
+}
 # Cards whose value is a chapter's name rather than a number.
 NAME_CARD_IDS = {"highlight-largest-class", "highlight-growth"}
 # Hidden on the member home page and a CSS's landing page; shown on the region pages.
@@ -584,38 +614,73 @@ app.layout = html.Div(
                     value="scores",
                     className="tt-dashboard-tab",
                     selected_className="tt-dashboard-tab--active",
-                    children=html.Div(
-                        className="row",
-                        children=[
-                            # Total scores span the full row; the four section
-                            # panels sit two-up on medium screens below.
-                            _panel("Total scores by chapter", "scores-total-by-chapter"),
-                            _panel(
-                                "Brotherhood scores by chapter",
-                                "scores-bro-by-chapter",
-                                sm_cols=12,
-                                md_cols=6,
-                            ),
-                            _panel(
-                                "Operate scores by chapter",
-                                "scores-ops-by-chapter",
-                                sm_cols=12,
-                                md_cols=6,
-                            ),
-                            _panel(
-                                "Professional scores by chapter",
-                                "scores-pro-by-chapter",
-                                sm_cols=12,
-                                md_cols=6,
-                            ),
-                            _panel(
-                                "Service scores by chapter",
-                                "scores-ser-by-chapter",
-                                sm_cols=12,
-                                md_cols=6,
-                            ),
-                        ],
-                    ),
+                    children=[
+                        _heading(
+                            "Biennium to date",
+                            "Points for the biennium under way on each date, as they stood that day. Picking the "
+                            "first date moves the second to the same day one biennium earlier. Events and "
+                            "submissions count once they are dated and recorded in CMT. Chapter GPA, membership, "
+                            "PNMs initiated, service hours and societies are worked out each semester, so they "
+                            "count once their semester is over.",
+                        ),
+                        html.Div(
+                            className="d-flex flex-wrap gap-3 mb-3",
+                            children=[
+                                html.Div(
+                                    [
+                                        html.Label(
+                                            label,
+                                            htmlFor=picker_id,
+                                            className="form-label small text-body-secondary mb-1 d-block",
+                                        ),
+                                        dcc.DatePickerSingle(id=picker_id, display_format="MMM D, YYYY"),
+                                    ]
+                                )
+                                for picker_id, label in (
+                                    ("biennium-as-of", "Scores as of"),
+                                    ("biennium-compare", "Compared with"),
+                                )
+                            ],
+                        ),
+                        _card_row(BIENNIUM_CARDS),
+                        html.Div(
+                            className="row",
+                            children=_panel("Points by chapter on both dates", "biennium-by-chapter"),
+                        ),
+                        _heading("Academic year", "Points for the academic year chosen at the top of the page."),
+                        html.Div(
+                            className="row",
+                            children=[
+                                # Total scores span the full row; the four section
+                                # panels sit two-up on medium screens below.
+                                _panel("Total scores by chapter", "scores-total-by-chapter"),
+                                _panel(
+                                    "Brotherhood scores by chapter",
+                                    "scores-bro-by-chapter",
+                                    sm_cols=12,
+                                    md_cols=6,
+                                ),
+                                _panel(
+                                    "Operate scores by chapter",
+                                    "scores-ops-by-chapter",
+                                    sm_cols=12,
+                                    md_cols=6,
+                                ),
+                                _panel(
+                                    "Professional scores by chapter",
+                                    "scores-pro-by-chapter",
+                                    sm_cols=12,
+                                    md_cols=6,
+                                ),
+                                _panel(
+                                    "Service scores by chapter",
+                                    "scores-ser-by-chapter",
+                                    sm_cols=12,
+                                    md_cols=6,
+                                ),
+                            ],
+                        ),
+                    ],
                 ),
                 dcc.Tab(
                     label="Recruitment & Careers",
@@ -923,6 +988,26 @@ def populate_ay_selector(_pathname):
 @app.callback(Output("ay-store", "data"), Input("ay-selector", "value"))
 def store_ay(value):
     return value
+
+
+@app.callback(
+    [
+        Output("biennium-as-of", "date"),
+        Output("biennium-as-of", "max_date_allowed"),
+        Output("biennium-compare", "max_date_allowed"),
+    ],
+    Input("region-url", "pathname"),
+)
+def populate_biennium_dates(_pathname):
+    today = timezone.localdate().isoformat()
+    return today, today, today
+
+
+@app.callback(Output("biennium-compare", "date"), Input("biennium-as-of", "date"))
+def compare_a_biennium_before(as_of):
+    """The second date moves to the same day one biennium before the first."""
+    day = _picked_day(as_of, timezone.localdate())
+    return _on_year(day, day.year - 2).isoformat()
 
 
 # ---------------------------------------------------------------------------
@@ -1930,6 +2015,89 @@ def scores_pro_by_chapter(region_slug, ay_start_year, theme):
 def scores_ser_by_chapter(region_slug, ay_start_year, theme):
     rows = _score_rows(region_slug, ay_start_year, section="Ser")
     return _bar_by_chapter(rows, "Service score", theme)
+
+
+def _average_chapter(scores):
+    """The average chapter's whole points, in total and by section, among the chapters with points."""
+    scored = [row for row in scores.values() if row["total"] > 0]
+    return {
+        key: round(sum(row[key] for row in scored) / len(scored)) if scored else 0 for key in BIENNIUM_AVERAGES.values()
+    }
+
+
+def _points(scores, chapter_id):
+    return round(scores[chapter_id]["total"]) if chapter_id in scores else 0
+
+
+def _biennium_figure(rows, day, before, theme):
+    """Each chapter's points on both dates, side by side, most points first."""
+    if not rows:
+        return _empty_figure(theme, "No points on either date")
+    fig = go.Figure()
+    # The date compared with is a neutral grey behind the dashboard's first colour.
+    for key, when, color in (("now", day, REGION_PALETTE[0]), ("then", before, "#9e9e9e")):
+        fig.add_trace(
+            go.Bar(
+                x=[row["chapter"] for row in rows],
+                y=[row[key] for row in rows],
+                name=f"As of {_day_label(when)}",
+                marker_color=color,
+            )
+        )
+    fig.update_layout(
+        barmode="group",
+        bargap=0.15,
+        hovermode="x unified",
+        xaxis_title=None,
+        xaxis_tickangle=-45,
+        yaxis_title="Points",
+        yaxis_hoverformat=",.0f",
+    )
+    return _apply_theme(fig, theme)
+
+
+@app.callback(
+    [Output(card_id, "children") for card_id, _, _ in BIENNIUM_CARDS]
+    + [Output(f"{card_id}-note", "children") for card_id, _, _ in BIENNIUM_CARDS]
+    + [Output("biennium-by-chapter", "figure")],
+    [
+        Input("region-slug-store", "data"),
+        Input("biennium-as-of", "date"),
+        Input("biennium-compare", "date"),
+        Input("theme-store", "data"),
+    ],
+)
+def biennium_scores(region_slug, as_of, compare, theme):
+    """The Biennium to date cards, then their notes, then each chapter's points on both dates."""
+    from thetatauCMT.scores.models import ScoreChapter
+
+    if _signed_in_viewer() is None:
+        return [""] * (2 * len(BIENNIUM_CARDS)) + [_empty_figure(theme)]
+    day = _picked_day(as_of, timezone.localdate())
+    before = _picked_day(compare, _on_year(day, day.year - 2))
+    chapters = get_scope_chapters(region_slug)
+    now = ScoreChapter.biennium_to_date(chapters, day)
+    then = ScoreChapter.biennium_to_date(chapters, before)
+
+    versus = f"vs {_day_label(before)}"
+    average_now, average_then = _average_chapter(now), _average_chapter(then)
+    values = [_kpi_int(average_now[key]) for key in BIENNIUM_AVERAGES.values()]
+    notes = [_count_note(average_now[key], average_then[key], versus) for key in BIENNIUM_AVERAGES.values()]
+
+    names = dict(chapters.values_list("pk", "name"))
+    rows = [
+        {"chapter": chapter_label(names[pk]), "now": _points(now, pk), "then": _points(then, pk)}
+        for pk in now.keys() | then.keys()
+    ]
+    rows = sorted(
+        (row for row in rows if row["now"] or row["then"]),
+        key=lambda row: (-row["now"], -row["then"], row["chapter"]),
+    )
+    ahead = sum(row["now"] > row["then"] for row in rows)
+    behind = sum(row["now"] < row["then"] for row in rows)
+    values.append(f"{ahead:,} of {len(rows):,}" if rows else "None")
+    notes.append(f"{_plural(behind, 'chapter')} behind" if rows else "")
+    return values + notes + [_biennium_figure(rows, day, before, theme)]
 
 
 # ---------------------------------------------------------------------------

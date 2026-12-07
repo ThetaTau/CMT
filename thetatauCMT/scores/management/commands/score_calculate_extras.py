@@ -7,21 +7,8 @@ from django.db.models import Sum
 
 from core.models import BIENNIUM_YEARS
 from thetatauCMT.chapters.models import Chapter
-from thetatauCMT.scores.models import ScoreChapter, ScoreType
+from thetatauCMT.scores.models import COMMAND_COMPUTED_SLUGS, ScoreChapter, ScoreType
 from thetatauCMT.users.models import UserOrgParticipate, UserSemesterGPA, UserSemesterServiceHours
-
-# Score types whose value this command computes directly (from membership /
-# service-hour / GPA / org data), rather than by summing Event/Submission rows.
-# They must be excluded from the end-of-year Event/Sub recompute below, otherwise
-# that recompute would overwrite them with 0 (e.g. "service-hours" is type Evt but
-# its events always score 0 because the real hours live on the membership tab).
-COMMAND_COMPUTED_SLUGS = [
-    "pledge-ratio",
-    "membership",
-    "service-hours",
-    "gpa",
-    "societies",
-]
 
 
 class Command(BaseCommand):
