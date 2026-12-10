@@ -9,6 +9,16 @@ from core.forms import DatePicker
 from .models import CHAPTER_VOTE_RULE, Ballot, BallotComplete
 
 
+class ReplaceableFileInput(forms.ClearableFileInput):
+    """Clear + a new upload means "replace", not Django's contradiction error."""
+
+    def value_from_datadict(self, data, files, name):
+        upload = files.get(name)
+        if upload:
+            return upload
+        return super().value_from_datadict(data, files, name)
+
+
 class BallotForm(forms.ModelForm):
     class Meta:
         model = Ballot
@@ -22,6 +32,7 @@ class BallotForm(forms.ModelForm):
             "voters",
         ]
         widgets = {
+            "attachment": ReplaceableFileInput,
             "due_date": DatePicker(
                 options={"format": "M/DD/YYYY"},
                 attrs={"autocomplete": "off"},

@@ -211,6 +211,38 @@ def test_ballot_copy_view_natoff(auto_login_user):
     assert response.status_code == 200
 
 
+@pytest.mark.django_db
+def test_ballot_copy_view_clear_and_new_attachment_replaces(auto_login_user, settings, tmp_path):
+    """Ticking Clear on the copied attachment while uploading a new one used to
+    fail with "Please either submit a file or check the clear checkbox"."""
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    settings.MEDIA_ROOT = str(tmp_path)
+    client, user = auto_login_user(make_officer="national")
+    _make_natoff(user, client)
+    ballot = _create_ballot(sender="Grand Scribe")
+    ballot.attachment = SimpleUploadedFile("old.pdf", b"old", content_type="application/pdf")
+    ballot.save()
+    name = f"Copied Ballot {datetime.datetime.now().microsecond}"
+    response = client.post(
+        reverse("ballots:copy", kwargs={"pk": ballot.pk}),
+        {
+            "sender": "Grand Scribe",
+            "name": name,
+            "type": "other",
+            "description": "desc",
+            "due_date": (datetime.date.today() + timedelta(days=30)).strftime("%m/%d/%Y"),
+            "voters": "grand regent",
+            "attachment-clear": "on",
+            "attachment": SimpleUploadedFile("new.pdf", b"new", content_type="application/pdf"),
+        },
+    )
+    assert response.status_code == 302, response.context["form"].errors
+    copy = Ballot.objects.get(name=name)
+    assert "new" in copy.attachment.name
+    assert copy.attachment.read() == b"new"
+
+
 # ---------------------------------------------------------------------------
 # BallotCreateView — POST creates a ballot (get_success_url) (5.7)
 # ---------------------------------------------------------------------------
