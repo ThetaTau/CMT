@@ -1358,34 +1358,47 @@ def test_highlights_name_the_largest_pnm_class_of_one_semester(natoff_viewer):
 
 
 @pytest.mark.django_db
-def test_highlights_name_the_most_growth_and_average_the_chapters(natoff_viewer):
+def test_highlights_rank_growth_for_chapters_and_candidate_chapters_apart(natoff_viewer):
+    from thetatauCMT.regions.dashboard import GROWTH_CARDS
     from thetatauCMT.users.models import UserStatusChange
 
     region = _region("Growth Region")
     alpha = _chapter(region, "alpha")
     beta = _chapter(region, "beta")
-    candidate = _chapter(region, "delta", candidate_chapter=True)
+    candidate = _chapter(region, "epsilon", candidate_chapter=True)
+    new_candidate = _chapter(region, "delta", candidate_chapter=True)
     today = timezone.localdate()
     long_ago, lately, left = (today - datetime.timedelta(days=days) for days in (800, 30, 100))
-    for chapter, start, end in [
-        (alpha, long_ago, None),
-        (alpha, lately, None),
-        (alpha, lately, None),
-        (beta, long_ago, None),
-        (beta, long_ago, None),
-        (beta, long_ago, left),
-        (candidate, lately, None),
+    for chapter, start, end, members in [
+        # From 1 to 3: the fastest growth.
+        (alpha, long_ago, None, 1),
+        (alpha, lately, None, 2),
+        # From 4 to 7: the most growth.
+        (beta, long_ago, None, 3),
+        (beta, long_ago, left, 1),
+        (beta, lately, None, 4),
+        # From 2 to 3.
+        (candidate, long_ago, None, 2),
+        (candidate, lately, None, 1),
+        # From none to 5: left out.
+        (new_candidate, lately, None, 5),
     ]:
-        UserStatusChange.objects.create(
-            user=_member(chapter), status="active", start=start, end=end or datetime.date(2100, 1, 1)
-        )
+        for _ in range(members):
+            UserStatusChange.objects.create(
+                user=_member(chapter), status="active", start=start, end=end or datetime.date(2100, 1, 1)
+            )
 
     values, notes, _ = _highlights(region.slug)
-    assert (values["highlight-growth"], notes["highlight-growth"]) == ("alpha", "Up 2 (200%), from 1 to 3")
+    assert {card_id: (values[card_id], notes[card_id]) for card_id, _, _ in GROWTH_CARDS} == {
+        "highlight-growth": ("beta", "Up 3 (75%), from 4 to 7"),
+        "highlight-growth-rate": ("alpha", "Up 200%, from 1 to 3"),
+        "highlight-cc-growth": ("epsilon", "Up 1 (50%), from 2 to 3"),
+        "highlight-cc-growth-rate": ("epsilon", "Up 50%, from 2 to 3"),
+    }
     # Candidate chapters are left out of the chapters' average.
-    assert values["highlight-average-size"] == "2.5"
-    assert notes["highlight-average-size"] == "5 student members in 2 chapters"
-    assert values["highlight-candidate-chapters"] == "1"
+    assert values["highlight-average-size"] == "5.0"
+    assert notes["highlight-average-size"] == "10 student members in 2 chapters"
+    assert values["highlight-candidate-chapters"] == "2"
 
 
 @pytest.mark.django_db

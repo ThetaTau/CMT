@@ -483,6 +483,49 @@ class TestSubmitting:
         entry = Entry.objects.get(chapter=chapter)
         assert [(row.user, row.team_role) for row in entry.team.all()] == [(teammate, "Team lead"), (pnm, "")]
 
+    def test_saving_the_team_again_keeps_one_row_per_member(self, login, chapter, round_, freezer):
+        # A double click, the Back button or a page left open posts the saved members as new rows.
+        person, teammate = member(chapter), member(chapter)
+        freezer.move_to(WINDOW_OPEN)
+        client = login(person)
+        rows = {"team-TOTAL_FORMS": "1", "team-0-user": str(teammate.pk), "team-0-team_role": "Team lead"}
+        client.post(submit_url(round_), entry_post(round_, pdf=None, **rows))
+        rows["team-0-team_role"] = "Presenter"
+        response = client.post(submit_url(round_), entry_post(round_, pdf=None, **rows))
+        assert response.status_code == 302
+        entry = Entry.objects.get(chapter=chapter)
+        assert [(row.user, row.team_role) for row in entry.team.all()] == [(teammate, "Presenter")]
+
+    def test_swapping_members_and_emptying_a_row(self, login, chapter, round_, freezer):
+        person, lead, writer, pnm = member(chapter), member(chapter), member(chapter), member(chapter, status="pnm")
+        freezer.move_to(WINDOW_OPEN)
+        client = login(person)
+        first = {
+            "team-TOTAL_FORMS": "3",
+            "team-0-user": str(lead.pk),
+            "team-0-team_role": "Team lead",
+            "team-1-user": str(writer.pk),
+            "team-1-team_role": "Writer",
+            "team-2-user": str(pnm.pk),
+            "team-2-team_role": "Designer",
+        }
+        client.post(submit_url(round_), entry_post(round_, pdf=None, **first))
+        entry = Entry.objects.get(chapter=chapter)
+        ids = {row.user_id: str(row.pk) for row in entry.team.all()}
+        rows = {
+            **first,
+            "team-INITIAL_FORMS": "3",
+            "team-0-id": ids[lead.pk],
+            "team-0-user": str(writer.pk),
+            "team-1-id": ids[writer.pk],
+            "team-1-user": str(lead.pk),
+            "team-2-id": ids[pnm.pk],
+            "team-2-user": "",
+        }
+        response = client.post(submit_url(round_), entry_post(round_, pdf=None, **rows))
+        assert response.status_code == 302
+        assert [(row.user, row.team_role) for row in entry.team.all()] == [(writer, "Team lead"), (lead, "Writer")]
+
     def test_the_team_takes_members_of_the_chapter_only(self, login, chapter, other_chapter, round_, freezer):
         person, outsider = member(chapter), member(other_chapter)
         freezer.move_to(WINDOW_OPEN)

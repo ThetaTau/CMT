@@ -408,11 +408,20 @@ PROGRAM_CARDS = [
 MEMBERSHIP_CARDS = [
     ("highlight-initiations", "Initiations this calendar year", "January 1 to today"),
     ("highlight-largest-class", "Largest PNM class", "most new PNMs in one semester"),
-    ("highlight-growth", "Most growth", "student members gained in the past year"),
     ("highlight-average-size", "Average chapter size", "student members today, PNMs included"),
 ]
+GROWTH_CARDS = [
+    ("highlight-growth", "Most growth, chapters", "student members gained in the past year"),
+    ("highlight-growth-rate", "Fastest growth, chapters", "percent increase in student members in the past year"),
+    ("highlight-cc-growth", "Most growth, candidate chapters", "student members gained in the past year"),
+    (
+        "highlight-cc-growth-rate",
+        "Fastest growth, candidate chapters",
+        "percent increase in student members in the past year",
+    ),
+]
 EXPANSION_CARDS = [("highlight-candidate-chapters", "Candidate chapters", "active")]
-HIGHLIGHT_CARDS = PROGRAM_CARDS + MEMBERSHIP_CARDS + EXPANSION_CARDS
+HIGHLIGHT_CARDS = PROGRAM_CARDS + MEMBERSHIP_CARDS + GROWTH_CARDS + EXPANSION_CARDS
 # The Chapter Scores tab's Biennium to date cards; each note compares the two dates picked.
 BIENNIUM_CARDS = [
     ("biennium-total", "Average chapter", "points, among chapters with points"),
@@ -431,7 +440,7 @@ BIENNIUM_AVERAGES = {
     "biennium-ser": "Ser",
 }
 # Cards whose value is a chapter's name rather than a number.
-NAME_CARD_IDS = {"highlight-largest-class", "highlight-growth"}
+NAME_CARD_IDS = {"highlight-largest-class"} | {card_id for card_id, _, _ in GROWTH_CARDS}
 # Hidden on the member home page and a CSS's landing page; shown on the region pages.
 REGION_ONLY_IDS = ["tab-highlights", "tab-health", "careers-region-only", "trends-region-only"]
 # Shown on the region pages and a CSS's landing page.
@@ -561,6 +570,12 @@ app.layout = html.Div(
                         _card_row(PROGRAM_CARDS),
                         _heading("Membership"),
                         _card_row(MEMBERSHIP_CARDS),
+                        _heading(
+                            "Growth",
+                            "Student members today against a year ago. Chapters and candidate chapters are ranked "
+                            "apart, leaving out any that had no student members a year ago.",
+                        ),
+                        _card_row(GROWTH_CARDS),
                         _heading("Expansion", "Petitions show while their ballot is open, whichever region is chosen."),
                         html.Div(
                             className="row g-2 mb-2",
@@ -2638,6 +2653,23 @@ def _members_by_chapter_on(chapters, day):
     )
 
 
+def _growth(now, before):
+    """The most and the fastest growth among the chapters in `before`, each as (chapter names, note)."""
+    gain, gainers = _most({name: now.get(name, 0) - start for name, start in before.items()})
+    rate, risers = _most({name: round((now.get(name, 0) - start) / start * 100) for name, start in before.items()})
+    gain_note = rate_note = ""
+    if len(gainers) > 1:
+        gain_note = f"Up {gain:,} each"
+    elif gainers:
+        start = before[gainers[0]]
+        gain_note = f"Up {gain:,} ({gain / start * 100:.0f}%), from {start:,} to {now[gainers[0]]:,}"
+    if len(risers) > 1:
+        rate_note = f"Up {rate:,}% each"
+    elif risers:
+        rate_note = f"Up {rate:,}%, from {before[risers[0]]:,} to {now[risers[0]]:,}"
+    return (_names(gainers), gain_note), (_names(risers), rate_note)
+
+
 def _program_highlights(chapters, ay):
     """Service, PD and brotherhood hours and held events, each with the chapter that has the most."""
     from thetatauCMT.users.models import UserSemesterServiceHours
@@ -2669,7 +2701,7 @@ def _program_highlights(chapters, ay):
 
 
 def _membership_highlights(chapters, ay, today):
-    """Initiations so far this calendar year, the largest PNM class, the most growth and the average chapter size."""
+    """Initiations this calendar year, the largest PNM class, the most and fastest growth and the average size."""
     from thetatauCMT.forms.models import Initiation
     from thetatauCMT.users.models import UserStatusChange
 
@@ -2698,14 +2730,13 @@ def _membership_highlights(chapters, ay, today):
         class_note = f"{_plural(largest, 'new PNM')}{each} in {_names(semesters)}"
 
     now = _members_by_chapter_on(chapters, today)
+    # Only chapters with student members a year ago: a new candidate chapter starts from none.
     before = _members_by_chapter_on(chapters, year_ago)
-    gain, growers = _most({name: now.get(name, 0) - before.get(name, 0) for name in now.keys() | before.keys()})
-    growth_note = ""
-    if len(growers) > 1:
-        growth_note = f"Up {gain:,} each"
-    elif growers:
-        start, end = before.get(growers[0], 0), now[growers[0]]
-        growth_note = f"Up {gain:,}{f' ({gain / start * 100:.0f}%)' if start else ''}, from {start:,} to {end:,}"
+    candidates = set(chapters.filter(candidate_chapter=True).values_list("name", flat=True))
+    growth = {}
+    for prefix, candidate in (("highlight", False), ("highlight-cc", True)):
+        started = {name: start for name, start in before.items() if (name in candidates) == candidate}
+        growth[f"{prefix}-growth"], growth[f"{prefix}-growth-rate"] = _growth(now, started)
 
     sizes = list(
         chapters.annotate(
@@ -2728,7 +2759,7 @@ def _membership_highlights(chapters, ay, today):
             _count_note(initiated, initiated_before, "vs this date last year"),
         ),
         "highlight-largest-class": (_names(sorted({name for name, _, _ in classes_won})), class_note),
-        "highlight-growth": (_names(growers), growth_note),
+        **growth,
         "highlight-average-size": (average, average_note),
     }
 

@@ -217,17 +217,28 @@ def team_formset(data=None, *, entry, chapter):
 
 
 def save_team(formset, entry):
-    """Save the team rows in the order shown; an emptied member deletes the row."""
-    formset.instance = entry
+    """Save the team in the order shown; an emptied member or a ticked Remove deletes the row.
+
+    Rows are matched by member, not saved through the formset: a stale page (double click, Back
+    button, another member's save) posts saved members as new rows, which the formset never
+    checks against the database, and members swapping rows would collide on update.
+    """
+    chosen, posted = {}, []
     for form in formset.forms:
-        if form.instance.pk and not form.cleaned_data.get("user"):
-            form.cleaned_data["DELETE"] = True
-    formset.save()
-    order = 0
-    for form in formset.forms:
-        if form.instance.pk and EntryMember.objects.filter(pk=form.instance.pk).exists():
-            EntryMember.objects.filter(pk=form.instance.pk).update(order=order)
-            order += 1
+        if form.instance.pk:
+            posted.append(form.instance.pk)
+        user = form.cleaned_data.get("user")
+        if user is not None and not form.cleaned_data.get("DELETE"):
+            chosen[user.pk] = form.cleaned_data.get("team_role", "")
+    entry.team.filter(pk__in=posted).exclude(user_id__in=chosen).delete()
+    current = {row.user_id: row for row in entry.team.all()}
+    for order, (user_id, team_role) in enumerate(chosen.items()):
+        row = current.get(user_id)
+        if row is None:
+            EntryMember.objects.create(entry=entry, user_id=user_id, team_role=team_role, order=order)
+        elif (row.team_role, row.order) != (team_role, order):
+            row.team_role, row.order = team_role, order
+            row.save(update_fields=["team_role", "order", "modified"])
 
 
 class ExtensionForm(forms.Form):
