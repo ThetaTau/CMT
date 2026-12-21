@@ -138,7 +138,7 @@ class InitDeplSelectFormHelper(FormHelper):
 
 
 class InitiationForm(forms.ModelForm):
-    user = SetNoValidateField(disabled=True)
+    user = SetNoValidateField(disabled=True, label="Member")
     date_graduation = forms.DateField(
         label="Graduation Date",
         widget=DatePicker(
@@ -172,6 +172,11 @@ class InitiationForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.fields["big"].queryset = eligible_members(chapter)
 
+    def clean_user(self):
+        # The initial is the member, so the report shows their name; the model needs the pk.
+        member = self.get_initial_for_field(self.fields["user"], "user")
+        return getattr(member, "pk", member)
+
     def clean_roll(self):
         data = self.cleaned_data["roll"]
         chapter = Chapter.objects.get(name=self.data["chapter"])
@@ -202,7 +207,7 @@ class InitiationFormHelper(FormHelper):
 
 
 class DepledgeForm(forms.ModelForm):
-    user = SetNoValidateField(disabled=True)
+    user = SetNoValidateField(disabled=True, label="Member")
     date = forms.DateField(
         label="Depledge Date",
         widget=DatePicker(

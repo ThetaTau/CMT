@@ -76,6 +76,19 @@ def test_they_are_sent_to_setup_until_they_have_a_device(auto_login_user, who):
     assert client.get(_a_page(user)).status_code == 200
 
 
+def test_a_wrong_setup_token_is_reported(auto_login_user):
+    """allauth_2fa's own setup page never showed the token error: a typo just reloaded a new QR code."""
+    client, _user = auto_login_user()
+    client.get(reverse("two-factor-setup"))
+
+    response = client.post(reverse("two-factor-setup"), {"token": "not-a-code"})
+
+    assert response.status_code == 200
+    content = response.content.decode()
+    assert "The entered token is not valid" in content
+    assert "A new QR code was generated above" in content
+
+
 @pytest.mark.parametrize("who", ["member", "regent"])
 def test_members_and_chapter_officers_are_not_required(auto_login_user, who):
     _require_natoffs_from(_days(-1))

@@ -100,13 +100,7 @@ function update_dates() {
                 {% endif %}
                 <tr>
                     {% for field in form %}
-                      {% if field.label == "Graduation Date" %}
-                        <td>
-                        <div style="position: relative">
-                          {% crispy_field field %}
-                        </div>
-                        </td>
-                      {% elif field.label == "User" %}
+                      {% if field.label == "User" %}
                         <td>
                           {{ field.value }}
                         {% if form_show_errors and field.errors %}

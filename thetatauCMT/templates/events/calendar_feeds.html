@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load crispy_forms_field %}
 {% block title %}Calendar Feeds{% endblock %}
 
 {% block content %}
@@ -79,7 +80,7 @@
         {% endif %}
         <div class="mb-3">
           <label class="form-label" for="{{ task_feed_form.name.id_for_label }}">Feed name</label>
-          {{ task_feed_form.name }}
+          {% if task_feed_form.name.errors %}{% crispy_field task_feed_form.name 'class' 'is-invalid' %}{% else %}{{ task_feed_form.name }}{% endif %}
           {{ task_feed_form.name.errors }}
         </div>
         <div class="mb-3">

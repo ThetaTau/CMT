@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% load static %}
-{% load crispy_forms_tags %}
+{% load crispy_forms_tags crispy_forms_field %}
 
 {% block title %}Photos: {{ event.name }}{% endblock %}
 
@@ -65,7 +65,7 @@
                   </div>
                 {% endif %}
                 <label class="form-label small mb-0" for="{{ form.description.id_for_label }}">{{ form.description.label }}</label>
-                {{ form.description }}
+                {% if form.description.errors %}{% crispy_field form.description 'class' 'is-invalid' %}{% else %}{{ form.description }}{% endif %}
                 {% for error in form.description.errors %}
                   <div class="invalid-feedback d-block">{{ error }}</div>
                 {% endfor %}

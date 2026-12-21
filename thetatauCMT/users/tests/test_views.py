@@ -2357,6 +2357,28 @@ def test_user_lookup_update_form_valid_with_session_user_and_changes(client, db)
     mock_flow.start.run.assert_called_once()
 
 
+@pytest.mark.django_db
+def test_user_lookup_update_invalid_value_shows_error_in_its_row(client, db):
+    """The error used to be printed outside the table cells, so browsers moved it
+    above the table, away from the field it belongs to."""
+    import re
+
+    from django.test import override_settings
+
+    from thetatauCMT.users.tests.factories import UserFactory
+
+    user = UserFactory.create()
+    session = client.session
+    session["user"] = user.pk
+    session.save()
+    with override_settings(DEBUG=True):
+        response = client.post(reverse("users:update"), {"email": "not-an-email"})
+    assert response.status_code == 200
+    row = re.search(r'<tr id="td_email">.*?</tr>', response.content.decode("utf-8"), re.S).group(0)
+    cells = re.findall(r"<td\b.*?</td>", row, re.S)
+    assert any("Enter a valid email address." in cell and "is-invalid" in cell for cell in cells)
+
+
 # ---------------------------------------------------------------------------
 # hide_email – else branch (no @ in address)
 # ---------------------------------------------------------------------------

@@ -10,6 +10,7 @@ Tests cover:
 
 import datetime
 import io
+import re
 import zipfile
 from contextlib import contextmanager
 from unittest.mock import patch
@@ -30,6 +31,13 @@ from thetatauCMT.chapters.tests.factories import ChapterFactory
 def _add_to_group(user, group_name):
     group, _ = Group.objects.get_or_create(name=group_name)
     user.groups.add(group)
+
+
+def _control_tag(body, element_id):
+    """The opening tag of the input/select/textarea with this id."""
+    match = re.search(rf'<(?:input|select|textarea)\b[^>]*\bid="{re.escape(element_id)}"[^>]*>', body)
+    assert match, f"no form control with id {element_id}"
+    return match.group(0)
 
 
 # ─── FormLanding (LoginRequired, TemplateView) ────────────────────────────────
@@ -562,6 +570,35 @@ def test_graduate_submit_records_final_majors(auto_login_user, user_factory):
 
 
 @pytest.mark.django_db
+def test_graduate_submit_without_date_shows_the_error_on_the_field(auto_login_user, user_factory):
+    """The Graduation Date cell was hand-rendered without its errors, so a blank date
+    reloaded the form with nothing marked."""
+    client, user = auto_login_user()
+    _add_to_group(user, "officer")
+    member = user_factory.create(chapter=user.chapter)
+    member.set_current_status(status="active")
+    _select_graduate(client, member)
+    response = client.post(
+        reverse("forms:status_graduate"),
+        data={
+            "chapter": member.chapter.name,
+            "graduates-TOTAL_FORMS": "1",
+            "graduates-INITIAL_FORMS": "1",
+            "graduates-MIN_NUM_FORMS": "0",
+            "graduates-MAX_NUM_FORMS": "1000",
+            "graduates-0-degree": "bs",
+            "graduates-0-date_start": "",
+            "graduates-0-email_personal": "grad@example.com",
+        },
+    )
+    assert response.status_code == 200
+    body = response.content.decode("utf-8")
+    assert "is-invalid" in _control_tag(body, "id_graduates_0_date_start")
+    assert 'id="id_graduates-0-date_start_error"' in body
+    assert "The graduation form was not submitted" in body
+
+
+@pytest.mark.django_db
 def test_status_change_landing_lists_split_forms(auto_login_user, feature_registry):
     """The per-reason status changes still each get their own row (now from the registry).
 
@@ -597,6 +634,23 @@ def test_withdraw_submit_creates_status_change(auto_login_user, user_factory):
     assert reverse("forms:status_history", kwargs={"reason": "withdraw"}) in response["Location"]
     change = StatusChange.objects.filter(user=member, reason="withdraw").first()
     assert change is not None
+
+
+@pytest.mark.django_db
+def test_withdraw_submit_without_date_marks_the_date_field(auto_login_user, user_factory):
+    """The hand-rendered date picker showed its error text but not the red box."""
+    client, user = auto_login_user()
+    _add_to_group(user, "officer")
+    member = user_factory.create(chapter=user.chapter)
+    member.set_current_status(status="active")
+    response = client.post(
+        reverse("forms:status_new", kwargs={"reason": "withdraw"}),
+        data={"user": member.pk, "date_start": ""},
+    )
+    assert response.status_code == 200
+    body = response.content.decode("utf-8")
+    assert "is-invalid" in _control_tag(body, "id_date_start")
+    assert "This field is required." in body
 
 
 @pytest.mark.django_db
@@ -3247,6 +3301,58 @@ def test_initiation_view_post_candidate_chapter_without_badge_succeeds(auto_logi
     response = client.post(url, data)
     assert response.status_code == 302
     assert Initiation.objects.get(user=pnm).badge is None
+
+
+@pytest.mark.django_db
+def test_initiation_view_post_without_graduation_date_shows_the_error(auto_login_user):
+    """A blank Graduation Date reloaded the report with nothing marked: the date
+    cells were hand-rendered without their errors. The Member column then showed
+    the member's id, because POST seeded the formset with pks."""
+    from django.utils.html import escape
+
+    from thetatauCMT.forms.models import Initiation
+    from thetatauCMT.forms.tests.factories import BadgeFactory
+    from thetatauCMT.users.tests.factories import UserFactory
+
+    client, user = auto_login_user()
+    _add_to_group(user, "officer")
+    pnm = UserFactory.create(chapter=user.chapter)
+    pnm.set_current_status(status="pnm")
+    badge = BadgeFactory.create()
+    session = client.session
+    session["init-selection"] = {"Initiate": [pnm.pk], "Depledge": [], "Defer": [], "Roll": []}
+    session.save()
+
+    response = client.post(
+        reverse("forms:initiation"),
+        {
+            "chapter": user.current_chapter.name,
+            "initiates-TOTAL_FORMS": "1",
+            "initiates-INITIAL_FORMS": "1",
+            "initiates-MIN_NUM_FORMS": "0",
+            "initiates-MAX_NUM_FORMS": "1000",
+            "initiates-0-date": "2020-02-01",
+            "initiates-0-date_graduation": "",
+            "initiates-0-roll": str(user.current_chapter.next_badge_number()),
+            "initiates-0-gpa": "3.5",
+            "initiates-0-test_a": "90",
+            "initiates-0-test_b": "90",
+            "initiates-0-badge": str(badge.pk),
+            "depledges-TOTAL_FORMS": "0",
+            "depledges-INITIAL_FORMS": "0",
+            "depledges-MIN_NUM_FORMS": "0",
+            "depledges-MAX_NUM_FORMS": "1000",
+        },
+    )
+
+    assert response.status_code == 200
+    assert not Initiation.objects.filter(user=pnm).exists()
+    body = response.content.decode("utf-8")
+    assert "is-invalid" in _control_tag(body, "id_initiates_0_date_graduation")
+    assert 'id="id_initiates-0-date_graduation_error"' in body
+    assert "The report was not submitted" in body
+    assert ">Member<" in body
+    assert re.search(rf"<td>\s*{re.escape(escape(pnm.name))}\s*</td>", body)
 
 
 # ─── PrematureAlumnusCreateView GET (context_data) ────────────────────────────

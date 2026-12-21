@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% load static %}
+{% load crispy_forms_tags %}
 {% block title %}Upload National Attendance{% endblock %}
 
 {% block content %}
@@ -17,12 +18,7 @@
     <form method="post" enctype="multipart/form-data">
       {% csrf_token %}
       {% for field in form %}
-        <div class="mb-3">
-          <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
-          {{ field }}
-          {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
-          {% for error in field.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
-        </div>
+        {{ field|as_crispy_field }}
       {% endfor %}
       <button type="submit" class="btn btn-primary">
         <i class="fas fa-upload"></i> Upload &amp; match

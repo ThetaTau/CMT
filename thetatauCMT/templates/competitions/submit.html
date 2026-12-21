@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load static crispy_forms_tags %}
+{% load static crispy_forms_tags crispy_forms_field %}
 {% block title %}{{ round.name }}: {{ chapter.full_name }}{% endblock %}
 
 {% block css %}
@@ -93,12 +93,12 @@
               <tr>
                 <td>
                   {% for hidden in member_form.hidden_fields %}{{ hidden }}{% endfor %}
-                  {{ member_form.user }}
+                  {% if member_form.user.errors %}{% crispy_field member_form.user 'class' 'is-invalid' %}{% else %}{{ member_form.user }}{% endif %}
                   {% for error in member_form.user.errors %}<div class="invalid-feedback d-block">{{ error }}</div>{% endfor %}
                   {% for error in member_form.non_field_errors %}<div class="invalid-feedback d-block">{{ error }}</div>{% endfor %}
                 </td>
                 <td>
-                  {{ member_form.team_role }}
+                  {% if member_form.team_role.errors %}{% crispy_field member_form.team_role 'class' 'is-invalid' %}{% else %}{{ member_form.team_role }}{% endif %}
                   {% for error in member_form.team_role.errors %}<div class="invalid-feedback d-block">{{ error }}</div>{% endfor %}
                 </td>
                 <td>{% if member_form.instance.pk %}{{ member_form.DELETE }}{% endif %}</td>

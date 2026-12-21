@@ -441,6 +441,23 @@ body.region-bar-hidden .tt-region-bar { display: none !important; }
   display: inline;
 }
 
+/* Django's default error list, from hand-rendered {{ field.errors }} and form.as_p */
+ul.errorlist {
+  color: var(--bs-form-invalid-color);
+  list-style: none;
+  padding-left: 0;
+  margin-bottom: 0.25rem;
+}
+
+/* select2 and CKEditor hide the real control, so carry its invalid state to what is shown */
+select.is-invalid + .select2-container .select2-selection {
+  border-color: var(--bs-form-invalid-border-color);
+}
+textarea.is-invalid + .ck.ck-editor,
+textarea.is-invalid + .ck-editor .ck-content {
+  --ck-color-base-border: var(--bs-form-invalid-border-color);
+}
+
 select.form-control[multiple], select.form-control[size] {
   height: min-content;
 }

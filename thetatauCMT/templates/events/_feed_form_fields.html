@@ -1,10 +1,11 @@
+{% load crispy_forms_field %}
 {% comment %}
 Renders the editable fields of a CalendarFeedSubscriptionForm.
 Expects `form` in context (pass `with form=... ` when the outer name differs).
 {% endcomment %}
 <div class="mb-3">
   <label class="form-label" for="{{ form.name.id_for_label }}">Feed name</label>
-  {{ form.name }}
+  {% if form.name.errors %}{% crispy_field form.name 'class' 'is-invalid' %}{% else %}{{ form.name }}{% endif %}
   {{ form.name.errors }}
 </div>
 <div class="form-check">

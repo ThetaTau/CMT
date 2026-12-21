@@ -51,7 +51,7 @@
             {{ field.label }}{% if field.field.required %}<span class="asteriskField">*</span>{% endif %}
           </label>
           <div style="position: relative">
-            {% crispy_field field %}
+            {% if field.errors %}{% crispy_field field 'class' 'form-control is-invalid' %}{% else %}{% crispy_field field %}{% endif %}
           </div>
           {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
           {% for error in field.errors %}<div class="invalid-feedback d-block">{{ error }}</div>{% endfor %}

@@ -660,9 +660,7 @@ class InitiationView(LoginRequiredMixin, OfficerRequiredMixin, FormView):
             prefix="initiates",
             form_kwargs={"chapter": self.request.user.current_chapter},
         )
-        formset.initial = [
-            {"user": user.pk, "roll": self.next_badge + num} for num, user in enumerate(self.to_initiate)
-        ]
+        formset.initial = [{"user": user, "roll": self.next_badge + num} for num, user in enumerate(self.to_initiate)]
         depledge_formset = DepledgeFormSet(request.POST, request.FILES, prefix="depledges")
         depledge_formset.initial = [{"user": user.name} for user in self.to_depledge]
         # ``base_fields["badge"]`` is shared on the InitiationForm class (only
@@ -671,6 +669,11 @@ class InitiationView(LoginRequiredMixin, OfficerRequiredMixin, FormView):
         # this page in this worker process.
         self._configure_badge_field(formset)
         if not formset.is_valid() or not depledge_formset.is_valid():
+            messages.add_message(
+                request,
+                messages.ERROR,
+                "The report was not submitted. Fix the fields marked in red below and submit again.",
+            )
             return self.render_to_response(self.get_context_data(formset=formset, depledge_formset=depledge_formset))
         update_list = []
         depledge_list = []
@@ -1010,6 +1013,11 @@ class GraduateFillView(LoginRequiredMixin, OfficerRequiredMixin, TemplateView):
         formset = GraduateFormSet(request.POST, request.FILES, prefix="graduates")
         formset.initial = self.formset_initial(members)
         if not formset.is_valid():
+            messages.add_message(
+                request,
+                messages.ERROR,
+                "The graduation form was not submitted. Fix the fields marked in red below and submit again.",
+            )
             return self.render_to_response(self.get_context_data(formset=formset))
         chapter = request.user.current_chapter
         graduates_list = []
