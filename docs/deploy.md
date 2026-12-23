@@ -976,6 +976,30 @@ the production settings), then:
 4. Rollback: `git checkout <previous sha>` and reload. The new columns are harmless to the older
    code, which reads the photos in their new folders fine.
 
+### 8.6 Upgrading into the Private Uploads release
+
+Files under the folders in `PRIVATE_MEDIA_PREFIXES` (`config/settings/base.py`: discipline,
+nominations, notes, premature alumnus, resignation and transition files) are no longer readable by
+anyone with the address. Pages link to them with signed URLs that work for one hour. All other
+uploads stay public. No migrations, packages or environment variables.
+
+Run the standard flow in [section 8](#8-updating-an-existing-deploy), then:
+
+1. Reload the web app **before** the next step: the older code links to these files by their public
+   address, which stops working once they are private.
+2. `python manage.py secure_private_media --dry-run`, check the list, then run it without
+   `--dry-run`. New uploads are private without it, but **files already uploaded stay public until
+   it has run**. It is safe to re-run, and exits with an error if any file could not be changed.
+3. The command changes per-file permissions, so the bucket must use fine-grained access control and
+   must not grant `allUsers` read access in its own permissions. Check both on the bucket's
+   Permissions tab in the Google Cloud console.
+4. Smoke test. Open a disciplinary process as a National Officer and follow a file link: it opens,
+   and its address contains `X-Goog-Signature`. Remove everything from the `?` on and open that in
+   a private window: access is denied. (Google may serve a cached copy for up to an hour after
+   step 2.)
+5. Rollback: `git checkout <previous sha>` and reload. No files are lost. Links to files that are
+   already private show "access denied" until this release is back.
+
 ---
 
 ## 9. Backups & tested restore

@@ -120,3 +120,12 @@ but absent from the fixture are reported, never deleted. Safe to re-run.
 
 To consolidate a new spelling, add it to the `aliases` list of the right entry
 and re-run. The command refuses to run if one spelling maps to two canonicals.
+### Secure Private Media
+To remove public access from files already uploaded to the folders in
+`PRIVATE_MEDIA_PREFIXES` (`config/settings/base.py`). New uploads there are
+private from the start; run this once after deploying the setting, and again
+after adding a folder to it. Safe to re-run. Only works where the default
+storage is Google Cloud, so not in local development.
+
+    python manage.py secure_private_media --dry-run
+    python manage.py secure_private_media
