@@ -262,6 +262,15 @@ STATICFILES_FINDERS = [
 MEDIA_ROOT = str(APPS_DIR / "media")
 # https://docs.djangoproject.com/en/dev/ref/settings/#media-url
 MEDIA_URL = "/media/"
+# After adding a folder, run ``manage.py secure_private_media`` or its existing files stay public.
+PRIVATE_MEDIA_PREFIXES = [
+    "discipline/",
+    "nominations/",
+    "notes/",
+    "submissions/prealumn/",
+    "submissions/resign/",
+    "transitions/",
+]
 
 # FORM RENDERER
 # ------------------------------------------------------------------------------
