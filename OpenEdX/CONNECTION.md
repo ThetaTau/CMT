@@ -72,7 +72,8 @@ flowchart LR
 CMT already ships the OIDC provider (`OAUTH2_PROVIDER = {"OIDC_ENABLED": True, …}`
 in [config/settings/base.py](../config/settings/base.py) with the custom claims in
 [core/auth.py](../core/auth.py)). Two OAuth2 applications tie the systems together —
-create both in CMT admin at **`/o/applications/`**:
+create the SSO one in CMT's Django admin under **Django OAuth Toolkit > Applications**
+(only admins can register applications):
 
 ### a) SSO application (Open edX logs in *as* the member)
 

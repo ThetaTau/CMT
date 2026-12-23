@@ -28,7 +28,11 @@ def home_redirect(request):
 
 urlpatterns = [
     path("django_plotly_dash/", include("django_plotly_dash.urls")),
-    path("o/", include(oauth2_urls)),
+    # Login and OIDC endpoints only; applications are managed in Django admin.
+    path(
+        "o/",
+        include((oauth2_urls.base_urlpatterns + oauth2_urls.oidc_urlpatterns, oauth2_urls.app_name)),
+    ),
     # Mailjet delivery/engagement tracking webhook (django-anymail). Secured via
     # ANYMAIL["WEBHOOK_SECRET"]. Feeds thetatauCMT.email_tracking signal receivers.
     path("anymail/", include("anymail.urls")),
